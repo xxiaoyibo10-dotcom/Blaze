@@ -1,0 +1,176 @@
+"""场景管理模块"""
+import numpy as np
+import config
+from core.camera import Camera
+from core.light import Light, LightManager
+from core.model import Model
+
+
+class Scene:
+    """3D场景管理"""
+    
+    def __init__(self):
+        """初始化场景"""
+        self.name = "默认场景"
+        
+        # 世界坐标系原点
+        self.world_origin = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+        
+        # 相机
+        self.camera = Camera()
+        
+        # 光源
+        self.light_manager = LightManager() # 创建光源管理器
+        
+        # 模型列表
+        self.models = []
+        self.selected_model = None
+        
+        # 场景参数
+        self.background_color = np.array(config.VIEWPORT_CLEAR_COLOR, dtype=np.float32)
+        self.ambient_light = np.array([0.3, 0.3, 0.3], dtype=np.float32)
+        
+        # 显示选项
+        self.show_grid = True
+        self.show_axes = True
+        self.show_light_indicators = True
+        self.show_directional_light_plane = config.DIRECTIONAL_LIGHT_PLANE_ENABLED
+        self.selected_light = None
+    
+    # ============= 模型管理 =============
+    
+    def add_model(self, model):
+        """添加模型到场景"""
+        self.models.append(model)
+        return model
+    
+    def create_model(self, name="Model", model_type="cube"):
+        """创建并添加模型到场景"""
+        model = Model(name, model_type)
+        return self.add_model(model)
+    
+    def remove_model(self, model):
+        """移除模型"""
+        if model in self.models:
+            self.models.remove(model)
+            if self.selected_model == model:
+                self.selected_model = None
+    
+    def get_model(self, index):
+        """获取指定模型"""
+        if 0 <= index < len(self.models):
+            return self.models[index]
+        return None
+    
+    def select_model(self, model):
+        """选择模型"""
+        self.selected_model = model
+    
+    def deselect_model(self):
+        """取消选择"""
+        self.selected_model = None
+    
+    @property
+    def model_count(self):
+        """模型数量"""
+        return len(self.models)
+    
+    # ============= 光源管理 =============
+    
+    def add_light(self, light):
+        """添加光源"""
+        return self.light_manager.add_light(light)
+    
+    def create_light(self, light_type=Light.LIGHT_TYPE_POINT, name="Light"):
+        """创建并添加光源"""
+        light = Light(light_type, name)
+        self.light_manager.add_light(light)
+        return light
+    
+    def remove_light(self, index):
+        """移除光源"""
+        light = self.get_light(index)
+        removed = self.light_manager.remove_light(index)
+        if removed and self.selected_light is light:
+            self.selected_light = None
+        return removed
+    
+    def get_light(self, index):
+        """获取光源"""
+        return self.light_manager.get_light(index)
+    
+    @property
+    def light_count(self):
+        """光源数量"""
+        return self.light_manager.count
+    
+    def get_enabled_lights(self):
+        """获取所有启用的光源"""
+        return self.light_manager.get_enabled_lights()
+
+    def select_light(self, light):
+        """Select a light for editor-only visual aids."""
+        self.selected_light = light if light in self.light_manager.lights else None
+
+    def set_background_color(self, color):
+        """Set the RGBA background colour, accepting RGB or RGBA values."""
+        values = np.asarray(color, dtype=np.float32).reshape(-1)
+        if len(values) not in (3, 4):
+            raise ValueError("Background colour must contain three or four values.")
+        if len(values) == 3:
+            values = np.append(values, 1.0)
+        self.background_color = np.clip(values, 0.0, 1.0).astype(np.float32)
+    
+    # ============= 场景操作 =============
+    
+    def get_all_bounds(self):
+        """获取场景中所有对象的包围盒"""
+        if not self.models:
+            return np.array([-1, -1, -1], dtype=np.float32), np.array([1, 1, 1], dtype=np.float32)
+        
+        all_min = None
+        all_max = None
+        
+        for model in self.models:
+            if model.visible:
+                bounds_min, bounds_max = model.get_world_bounding_box()
+                
+                if all_min is None:
+                    all_min = bounds_min.copy()
+                    all_max = bounds_max.copy()
+                else:
+                    all_min = np.minimum(all_min, bounds_min)
+                    all_max = np.maximum(all_max, bounds_max)
+        
+        if all_min is None:
+            return np.array([-1, -1, -1], dtype=np.float32), np.array([1, 1, 1], dtype=np.float32)
+        
+        return all_min, all_max
+    
+    def frame_all(self):
+        """框选所有对象"""
+        bounds_min, bounds_max = self.get_all_bounds()
+        self.camera.frame_all(bounds_min, bounds_max)
+    
+    def reset(self):
+        """重置场景"""
+        self.camera.reset()
+        self.models.clear()
+        self.light_manager.clear()
+        self.light_manager = LightManager()
+        self.selected_model = None
+        self.selected_light = None
+    
+    def clear(self):
+        """清空场景内容"""
+        self.models.clear()
+        self.light_manager.clear()
+        self.selected_model = None
+        self.selected_light = None
+
+    def load_material(self, filepath):
+        """加载材质到当前选中的模型"""
+        if self.selected_model is None:
+            return False, "没有选中的模型"
+
+        return self.selected_model.load_material(filepath)

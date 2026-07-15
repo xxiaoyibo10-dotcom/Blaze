@@ -1,0 +1,65 @@
+{
+  "total_frames": 10000,
+  "render_settings": {
+    "resolution": [1920, 1080],
+    "format": "png",
+    "quality": 95,
+    "fps": 30
+  },
+  "animations": {
+    "立方体": {
+      "keyframes": [
+        {
+          "frame": 0,
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        {
+          "frame": 5000,
+          "position": [1000, 1000, 1000],
+          "rotation": [180, 180, 180],
+          "scale": [1, 1, 1]
+        },
+        {
+          "frame": 10000,
+          "position": [-300, -300, -300],
+          "rotation": [360, 360, 360],
+          "scale": [1, 1, 1]
+        }
+      ],
+      "interpolation": "linear"
+    },
+    "球体": {
+      "keyframes": [
+        {
+          "frame": 0,
+          "position": [3, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1]
+        },
+        {
+          "frame": 5000,
+          "position": [-300, -300, -300],
+          "rotation": [180, 180, 180],
+          "scale": [1.5, 1.5, 1.5]
+        },
+        {
+          "frame": 10000,
+          "position": [1000, 1000, 1000],
+          "rotation": [360, 360, 360],
+          "scale": [1, 1, 1]
+        }
+      ],
+      "interpolation": "ease-in-out"
+    }
+  },
+  "_comments": {
+    "total_frames": "总渲染帧数",
+    "interpolation_types": "支持的插值类型: linear(线性), ease-in(缓入), ease-out(缓出), ease-in-out(缓入缓出)",
+    "position": "世界坐标位置 [x, y, z]",
+    "rotation": "欧拉角旋转(度) [rx, ry, rz]",
+    "scale": "缩放因子 [sx, sy, sz]",
+    "usage": "修改模型名称、关键帧数据，然后通过渲染面板导入此JSON文件"
+  }
+}

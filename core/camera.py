@@ -1,0 +1,147 @@
+"""相机模块"""
+import numpy as np
+import math
+from utils.math_utils import Transform, normalize_vector, look_at_matrix
+
+
+class Camera:
+    """3D相机类 - 类似Blender的相机系统"""
+    
+    def __init__(self, position=None, target=None):
+        """
+        初始化相机
+        
+        Args:
+            position: 相机位置 [x, y, z]
+            target: 观察目标 [x, y, z]
+        """
+        self.transform = Transform(
+            position=position if position is not None else [10.0, 8.0, 10.0]
+        )
+        self.target = np.array(target if target is not None else [0.0, 0.0, 0.0], dtype=np.float32)
+        self.up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        
+        # 相机参数
+        self.fov = 45.0                    # 视场角（度）
+        self.near = 0.1                    # 近裁剪面
+        self.far = 1000.0                  # 远裁剪面
+        self.aspect_ratio = 1.0            # 宽高比
+        self.focal_length = 50.0           # 焦距（毫米）
+        self.sensor_width = 36.0           # 传感器宽度（毫米）
+        
+        # 交互状态
+        self.distance = np.linalg.norm(self.transform.position - self.target)
+        self.rotation_x = 0.0              # X轴旋转
+        self.rotation_y = 0.0              # Y轴旋转
+        
+    @property
+    def position(self):
+        """获取相机位置"""
+        return self.transform.position
+    
+    @position.setter
+    def position(self, value):
+        """设置相机位置"""
+        self.transform.position = np.array(value, dtype=np.float32)
+        self.update_distance()
+    
+    def update_distance(self):
+        """更新相机与目标的距离"""
+        self.distance = np.linalg.norm(self.position - self.target)
+    
+    def set_focal_length(self, mm):
+        """设置焦距（毫米）"""
+        self.focal_length = mm
+        self._update_fov_from_focal_length()
+    
+    def _update_fov_from_focal_length(self):
+        """根据焦距更新视场角"""
+        if self.sensor_width > 0:
+            self.fov = 2 * math.degrees(math.atan(self.sensor_width / (2 * self.focal_length)))
+    
+    def set_fov(self, fov):
+        """设置视场角（度）"""
+        self.fov = max(1.0, min(179.0, fov))
+        self._update_focal_length_from_fov()
+    
+    def _update_focal_length_from_fov(self):
+        """根据视场角更新焦距"""
+        if self.fov > 0:
+            self.focal_length = self.sensor_width / (2 * math.tan(math.radians(self.fov / 2)))
+    
+    def set_target(self, x, y, z):
+        """设置观察目标"""
+        self.target = np.array([x, y, z], dtype=np.float32)
+        self.update_distance()
+    
+    def get_view_matrix(self):
+        """获取视图矩阵"""
+        return look_at_matrix(self.position, self.target, self.up)
+    
+    def rotate(self, dx, dy):
+        """通过球面坐标旋转相机（围绕目标点）"""
+        self.rotation_x += dy * 0.5
+        self.rotation_y += dx * 0.5
+        
+        # 限制X轴旋转（防止翻转）
+        self.rotation_x = max(-89.0, min(89.0, self.rotation_x))
+        
+        # 计算新位置
+        rad_x = math.radians(self.rotation_x)
+        rad_y = math.radians(self.rotation_y)
+        
+        offset = np.array([
+            self.distance * math.sin(rad_y) * math.cos(rad_x),
+            self.distance * math.sin(rad_x),
+            self.distance * math.cos(rad_y) * math.cos(rad_x)
+        ], dtype=np.float32)
+        
+        self.transform.position = self.target + offset
+    
+    def zoom(self, amount):
+        """缩放（改变与目标的距离）"""
+        self.distance *= (1.0 - amount * 0.05)
+        self.distance = max(0.1, min(500.0, self.distance))
+        
+        # 更新位置
+        direction = self.position - self.target
+        direction = normalize_vector(direction)
+        self.transform.position = self.target + direction * self.distance
+    
+    def pan(self, dx, dy):
+        """平移相机（平移目标和相机位置）"""
+        forward = self.target - self.position
+        forward = normalize_vector(forward)
+        right = np.cross(forward, self.up)
+        right = normalize_vector(right)
+        actual_up = np.cross(right, forward)
+        
+        move_speed = self.distance * 0.001
+        delta = -right * dx * move_speed + actual_up * dy * move_speed
+        
+        self.target += delta
+        self.transform.position += delta
+    
+    def frame_all(self, bounds_min, bounds_max, padding=1.2):
+        """框选所有对象（自动调整相机以显示完整场景）"""
+        center = (bounds_min + bounds_max) / 2.0
+        size = np.linalg.norm(bounds_max - bounds_min) / 2.0
+        
+        self.target = center
+        
+        # 计算所需距离
+        view_angle = self.fov / 2.0
+        self.distance = size / math.sin(math.radians(view_angle)) * padding
+        
+        # 更新位置
+        direction = self.position - center
+        direction = normalize_vector(direction)
+        self.transform.position = center + direction * self.distance
+    
+    def reset(self):
+        """重置相机为默认位置"""
+        self.transform.position = np.array([10.0, 8.0, 10.0], dtype=np.float32)
+        self.target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+        self.rotation_x = 0.0
+        self.rotation_y = 0.0
+        self.update_distance()

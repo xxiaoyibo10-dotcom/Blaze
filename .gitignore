@@ -1,0 +1,24 @@
+# Python bytecode and environments
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Local IDE configuration
+.idea/
+.vscode/
+
+# Generated render output and logs
+exports/
+*.log
+
+# Local model and star-catalog data (not published)
+/F/
+/F1/
+/star_table_data/
+
+# Operating-system files
+.DS_Store
+Thumbs.db
