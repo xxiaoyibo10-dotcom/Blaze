@@ -35,6 +35,7 @@ class Scene:
         self.show_axes = True
         self.show_light_indicators = True
         self.show_directional_light_plane = config.DIRECTIONAL_LIGHT_PLANE_ENABLED
+        self.show_star_background = True
         self.selected_light = None
     
     # ============= 模型管理 =============
@@ -120,6 +121,16 @@ class Scene:
         if len(values) == 3:
             values = np.append(values, 1.0)
         self.background_color = np.clip(values, 0.0, 1.0).astype(np.float32)
+
+    def set_star_background_visible(self, visible):
+        """Show or hide star-catalog models designated as the scene background."""
+        self.show_star_background = bool(visible)
+
+    def is_model_renderable(self, model):
+        """Return whether a model should be included in the viewport and bounds."""
+        return model.visible and (
+            self.show_star_background or not getattr(model, "is_star_background", False)
+        )
     
     # ============= 场景操作 =============
     
@@ -132,7 +143,7 @@ class Scene:
         all_max = None
         
         for model in self.models:
-            if model.visible:
+            if self.is_model_renderable(model):
                 bounds_min, bounds_max = model.get_world_bounding_box()
                 
                 if all_min is None:

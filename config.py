@@ -57,8 +57,9 @@ STAR_TEMPERATURE_MAX_K = 10000
 
 # Editor-only directional-light visual aid.
 DIRECTIONAL_LIGHT_PLANE_ENABLED = True
-DIRECTIONAL_LIGHT_PLANE_MIN_SIZE = 2.0
-DIRECTIONAL_LIGHT_PLANE_MAX_SIZE = 20.0
+# Keep the editor plane at one third of its 1.8 size.
+DIRECTIONAL_LIGHT_PLANE_MIN_SIZE = 2.0 / 3.0
+DIRECTIONAL_LIGHT_PLANE_MAX_SIZE = 20.0 / 3.0
 
 # 项目路径
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))

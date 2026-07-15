@@ -40,6 +40,7 @@ class Light:
         
         # 聚光灯参数
         self.direction = np.array([0.0, -1.0, 0.0], dtype=np.float32)
+        self.direction_angles = np.array([0.0, 0.0, 0.0], dtype=np.float32)
         self.inner_angle = 12.5             # 内圆锥角（度）
         self.outer_angle = 17.5             # 外圆锥角（度）
         
@@ -101,6 +102,31 @@ class Light:
         norm = np.linalg.norm(direction)
         if norm > 0:
             self.direction = direction / norm
+
+    def set_direction_angles(self, x, y, z):
+        """Set a directional-light vector from XYZ Euler angles in degrees."""
+        self.direction_angles = np.mod(
+            np.array([x, y, z], dtype=np.float32), 360.0
+        )
+        angle_x, angle_y, angle_z = np.radians(self.direction_angles)
+        cos_x, sin_x = np.cos(angle_x), np.sin(angle_x)
+        cos_y, sin_y = np.cos(angle_y), np.sin(angle_y)
+        cos_z, sin_z = np.cos(angle_z), np.sin(angle_z)
+        rotate_x = np.array(
+            [[1.0, 0.0, 0.0], [0.0, cos_x, -sin_x], [0.0, sin_x, cos_x]],
+            dtype=np.float32,
+        )
+        rotate_y = np.array(
+            [[cos_y, 0.0, sin_y], [0.0, 1.0, 0.0], [-sin_y, 0.0, cos_y]],
+            dtype=np.float32,
+        )
+        rotate_z = np.array(
+            [[cos_z, -sin_z, 0.0], [sin_z, cos_z, 0.0], [0.0, 0.0, 1.0]],
+            dtype=np.float32,
+        )
+        self.direction = rotate_z @ rotate_y @ rotate_x @ np.array(
+            [0.0, -1.0, 0.0], dtype=np.float32
+        )
     
     def get_position_vector(self):
         """获取齐次坐标位置向量"""

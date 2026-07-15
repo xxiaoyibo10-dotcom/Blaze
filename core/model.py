@@ -42,6 +42,7 @@ class Model:
         
         # 显示参数
         self.visible = True
+        self.is_star_background = False
         self.wireframe = False
         
         # 包围盒

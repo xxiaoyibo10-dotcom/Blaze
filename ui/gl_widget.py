@@ -462,7 +462,7 @@ class GLWidget(QOpenGLWidget):
         
         # 绘制模型
         for model in self.scene.models:
-            if model.visible:
+            if self.scene.is_model_renderable(model):
                 self._draw_model(model, view_matrix, proj_matrix)
         
         # 绘制光源指示器
@@ -745,7 +745,7 @@ class GLWidget(QOpenGLWidget):
         bounds_min, bounds_max = self.scene.get_all_bounds()
         diagonal = float(np.linalg.norm(bounds_max - bounds_min))
         size = float(np.clip(
-            diagonal * 0.25,
+            diagonal / 12.0,
             config.DIRECTIONAL_LIGHT_PLANE_MIN_SIZE,
             config.DIRECTIONAL_LIGHT_PLANE_MAX_SIZE,
         ))
@@ -760,6 +760,23 @@ class GLWidget(QOpenGLWidget):
                 center + axis_v * offset - axis_u * size / 2,
                 center + axis_v * offset + axis_u * size / 2,
             ))
+        arrow_length = size / 4.0
+        arrow_tip = center + normal * arrow_length
+        arrow_head_length = arrow_length * 0.25
+        arrow_head_width = arrow_head_length * 0.45
+        arrow_head_base = arrow_tip - normal * arrow_head_length
+        segments.extend((
+            center,
+            arrow_tip,
+            arrow_tip,
+            arrow_head_base + axis_u * arrow_head_width,
+            arrow_tip,
+            arrow_head_base - axis_u * arrow_head_width,
+            arrow_tip,
+            arrow_head_base + axis_v * arrow_head_width,
+            arrow_tip,
+            arrow_head_base - axis_v * arrow_head_width,
+        ))
         vertices = np.asarray(segments, dtype=np.float32)
         color = np.clip(np.asarray(light.color, dtype=np.float32) * 0.8 + 0.2, 0.0, 1.0)
         colors = np.tile(color, (len(vertices), 1)).astype(np.float32)

@@ -331,24 +331,27 @@ class LightPanel(QWidget):
         # 这里添加方向光特有的参数控件
         dir_layout = QHBoxLayout()
         self.dir_x = QDoubleSpinBox()
-        self.dir_x.setRange(-1.0, 1.0)
-        self.dir_x.setSingleStep(0.1)
+        self.dir_x.setRange(0.0, 360.0)
+        self.dir_x.setSingleStep(1.0)
+        self.dir_x.setDecimals(1)
         self.dir_x.setValue(0.0)
         self.dir_x.valueChanged.connect(self.on_param_changed)
 
         self.dir_y = QDoubleSpinBox()
-        self.dir_y.setRange(-1.0, 1.0)
-        self.dir_y.setSingleStep(0.1)
-        self.dir_y.setValue(-1.0)
+        self.dir_y.setRange(0.0, 360.0)
+        self.dir_y.setSingleStep(1.0)
+        self.dir_y.setDecimals(1)
+        self.dir_y.setValue(0.0)
         self.dir_y.valueChanged.connect(self.on_param_changed)
 
         self.dir_z = QDoubleSpinBox()
-        self.dir_z.setRange(-1.0, 1.0)
-        self.dir_z.setSingleStep(0.1)
+        self.dir_z.setRange(0.0, 360.0)
+        self.dir_z.setSingleStep(1.0)
+        self.dir_z.setDecimals(1)
         self.dir_z.setValue(0.0)
         self.dir_z.valueChanged.connect(self.on_param_changed)
 
-        dir_layout.addWidget(QLabel("方向:"))
+        dir_layout.addWidget(QLabel("旋转角度 (°):"))
         dir_layout.addWidget(QLabel("X:"))
         dir_layout.addWidget(self.dir_x)
         dir_layout.addWidget(QLabel("Y:"))
@@ -521,13 +524,13 @@ class LightPanel(QWidget):
             self.directional_group.setVisible(True)
             self.spot_group.setVisible(False)
             # 方向光参数
-            dir = self.current_light.direction
+            angles = self.current_light.direction_angles
             self.dir_x.blockSignals(True)
             self.dir_y.blockSignals(True)
             self.dir_z.blockSignals(True)
-            self.dir_x.setValue(dir[0]) 
-            self.dir_y.setValue(dir[1])
-            self.dir_z.setValue(dir[2])
+            self.dir_x.setValue(angles[0])
+            self.dir_y.setValue(angles[1])
+            self.dir_z.setValue(angles[2])
             self.dir_x.blockSignals(False)
             self.dir_y.blockSignals(False)
             self.dir_z.blockSignals(False)
@@ -568,7 +571,7 @@ class LightPanel(QWidget):
         
         # 根据光源类型更新特定参数
         if self.current_light.light_type == Light.LIGHT_TYPE_DIRECTIONAL:
-            self.current_light.set_direction(
+            self.current_light.set_direction_angles(
                 self.dir_x.value(), self.dir_y.value(), self.dir_z.value()
             )
         elif self.current_light.light_type == Light.LIGHT_TYPE_SPOT:
@@ -664,6 +667,10 @@ class SceneAppearancePanel(QWidget):
 
         stars_group = QGroupBox("恒星颜色")
         stars_layout = QVBoxLayout()
+        self.show_star_background = QCheckBox("显示星空背景")
+        self.show_star_background.setChecked(self.scene.show_star_background)
+        self.show_star_background.toggled.connect(self.toggle_star_background)
+        stars_layout.addWidget(self.show_star_background)
         mode_layout = QHBoxLayout()
         mode_layout.addWidget(QLabel("配色方案:"))
         self.star_color_mode = QComboBox()
@@ -725,6 +732,10 @@ class SceneAppearancePanel(QWidget):
             updated = model.refresh_star_colors(mode, (low, high)) or updated
         if updated:
             self.scene_changed.emit()
+
+    def toggle_star_background(self, visible):
+        self.scene.set_star_background_visible(visible)
+        self.scene_changed.emit()
 
 class ModelPanel(QWidget):
     """模型控制面板"""

@@ -255,6 +255,7 @@ class MainWindow(QMainWindow):
                 max_points=None,
             )
             star_model = self.scene.create_model("星表", "custom")
+            star_model.is_star_background = True
             point_size = 3.5 if len(points) > 30000 else 7.0
             star_model.set_point_cloud(
                 points, colors=colors, point_size=point_size, star_magnitudes=visible_data[:, 2]
