@@ -134,8 +134,8 @@ class Scene:
     
     # ============= 场景操作 =============
     
-    def get_all_bounds(self):
-        """获取场景中所有对象的包围盒"""
+    def get_all_bounds(self, include_hidden_star_background=False):
+        """Get scene bounds, optionally retaining a hidden star background."""
         if not self.models:
             return np.array([-1, -1, -1], dtype=np.float32), np.array([1, 1, 1], dtype=np.float32)
         
@@ -143,7 +143,9 @@ class Scene:
         all_max = None
         
         for model in self.models:
-            if self.is_model_renderable(model):
+            if model.visible and (
+                include_hidden_star_background or self.is_model_renderable(model)
+            ):
                 bounds_min, bounds_max = model.get_world_bounding_box()
                 
                 if all_min is None:

@@ -742,7 +742,10 @@ class GLWidget(QOpenGLWidget):
         axis_u /= np.linalg.norm(axis_u)
         axis_v = np.cross(normal, axis_u)
 
-        bounds_min, bounds_max = self.scene.get_all_bounds()
+        # Keep the helper's scale stable when only the star background is hidden.
+        bounds_min, bounds_max = self.scene.get_all_bounds(
+            include_hidden_star_background=True
+        )
         diagonal = float(np.linalg.norm(bounds_max - bounds_min))
         size = float(np.clip(
             diagonal / 12.0,
@@ -778,7 +781,9 @@ class GLWidget(QOpenGLWidget):
             arrow_head_base - axis_v * arrow_head_width,
         ))
         vertices = np.asarray(segments, dtype=np.float32)
-        color = np.clip(np.asarray(light.color, dtype=np.float32) * 0.8 + 0.2, 0.0, 1.0)
+        color = 1.0 - np.clip(
+            np.asarray(self.scene.background_color[:3], dtype=np.float32), 0.0, 1.0
+        )
         colors = np.tile(color, (len(vertices), 1)).astype(np.float32)
 
         vao = glGenVertexArrays(1)
