@@ -489,7 +489,7 @@ class MainWindow(QMainWindow):
             self,
             "打开模型",
             "",
-            "模型文件 (*.obj *.step *.stp *.iges *.igs);;所有文件 (*.*)"
+            "模型文件 (*.obj *.stl *.step *.stp *.iges *.igs);;所有文件 (*.*)"
         )
         
         if filepath:
@@ -508,9 +508,13 @@ class MainWindow(QMainWindow):
                         model.transform.set_scale(*params['scale'])
                         # model.set_material_color(*params['color'])  # 材质颜色已从MTL文件加载
 
+                        # STL/CAD 模型的坐标尺度可能远大于默认场景。仅框选本次
+                        # 导入模型，避免星表背景或其他对象把相机拉离目标。
+                        bounds_min, bounds_max = model.get_world_bounding_box()
+                        self.scene.camera.frame_all(bounds_min, bounds_max)
+
                         self.statusBar().showMessage(f"已加载: {filepath}")
                         self.control_panel.update_panels()
-                        # self.frame_all()
                     else:
                         self.statusBar().showMessage(f"加载失败: {filepath}")
                 else:

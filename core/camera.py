@@ -132,6 +132,10 @@ class Camera:
         # 计算所需距离
         view_angle = self.fov / 2.0
         self.distance = size / math.sin(math.radians(view_angle)) * padding
+
+        # 大尺度导入模型可能需要把相机放到默认远裁剪面之外。若不扩大
+        # far，模型会在已经正确取景后仍被 OpenGL 裁掉。
+        self.far = max(self.far, self.distance + size * padding)
         
         # 更新位置
         direction = self.position - center

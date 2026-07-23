@@ -1,5 +1,6 @@
 """文件加载模块"""
 import os
+import struct
 import numpy as np
 
 
@@ -47,6 +48,69 @@ class ModelLoader:
 
         except Exception as e:
             raise RuntimeError(f"OBJ文件加载失败: {e}")
+
+    @staticmethod
+    def load_stl(filepath):
+        """加载二进制或 ASCII STL 文件。"""
+        if not os.path.exists(filepath):
+            raise FileNotFoundError(f"STL文件不存在: {filepath}")
+
+        try:
+            file_size = os.path.getsize(filepath)
+            with open(filepath, 'rb') as f:
+                f.read(80)
+                triangle_count_data = f.read(4)
+
+                # 二进制 STL 的总长度可由三角面数量严格确定。不要仅以
+                # "solid" 文件头判断，因为二进制 STL 的文件头也可能使用它。
+                if len(triangle_count_data) == 4:
+                    triangle_count = struct.unpack('<I', triangle_count_data)[0]
+                    expected_size = 84 + triangle_count * 50
+                    if expected_size == file_size:
+                        records = f.read()
+                        dtype = np.dtype([
+                            ('normal', '<f4', (3,)),
+                            ('vertices', '<f4', (3, 3)),
+                            ('attribute', '<u2'),
+                        ])
+                        triangles = np.frombuffer(records, dtype=dtype, count=triangle_count)
+                        vertices = np.empty((triangle_count * 3, 3), dtype=np.float32)
+                        vertices[0::3] = triangles['vertices'][:, 0]
+                        vertices[1::3] = triangles['vertices'][:, 1]
+                        vertices[2::3] = triangles['vertices'][:, 2]
+                        # STL 按三角面存储顶点。避免全局去重，因为它会为大型
+                        # 模型分配额外的 int64 映射数组并造成不必要的导入失败。
+                        indices = np.arange(len(vertices), dtype=np.uint32)
+                        return (
+                            vertices,
+                            indices,
+                            {},
+                        )
+
+            # ASCII STL 没有固定的二进制记录布局；按 vertex 行读取即可。
+            ascii_vertices = []
+            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                for line in f:
+                    parts = line.strip().split()
+                    if len(parts) >= 4 and parts[0].lower() == 'vertex':
+                        ascii_vertices.append([
+                            float(parts[1]),
+                            float(parts[2]),
+                            float(parts[3]),
+                        ])
+
+            if not ascii_vertices or len(ascii_vertices) % 3 != 0:
+                raise ValueError("STL文件未包含完整的三角面顶点数据")
+
+            vertices = np.asarray(ascii_vertices, dtype=np.float32)
+            indices = np.arange(len(vertices), dtype=np.uint32)
+            return (
+                vertices,
+                indices,
+                {},
+            )
+        except (OSError, struct.error, ValueError) as e:
+            raise RuntimeError(f"STL文件加载失败: {e}")
     
     @staticmethod
     def load_step(filepath):
@@ -184,6 +248,8 @@ class ModelLoader:
         
         if ext == '.obj':
             return ModelLoader.load_obj(filepath)
+        elif ext == '.stl':
+            return ModelLoader.load_stl(filepath)
         elif ext in ['.step', '.stp']:
             return ModelLoader.load_step(filepath)
         elif ext in ['.iges', '.igs']:

@@ -271,7 +271,7 @@ class LightPanel(QWidget):
         type_layout.addWidget(QLabel("类型:"))
         self.light_type = QComboBox()
         self.light_type.addItem("点光源", Light.LIGHT_TYPE_POINT) 
-        self.light_type.addItem("方向光", Light.LIGHT_TYPE_DIRECTIONAL) 
+        self.light_type.addItem("平面光", Light.LIGHT_TYPE_DIRECTIONAL)
         self.light_type.addItem("聚光灯", Light.LIGHT_TYPE_SPOT)
         self.light_type.currentIndexChanged.connect(self.on_light_type_changed) # 连接信号
         type_layout.addWidget(self.light_type)
@@ -325,8 +325,8 @@ class LightPanel(QWidget):
 
         param_layout.addLayout(intensity_layout)
 
-        # 方向光专用参数
-        self.directional_group = QGroupBox("方向光参数")
+        # 平面光专用参数
+        self.directional_group = QGroupBox("平面光参数")
         directional_layout = QVBoxLayout()
         # 这里添加方向光特有的参数控件
         dir_layout = QHBoxLayout()

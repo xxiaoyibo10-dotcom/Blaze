@@ -112,7 +112,7 @@ class GLWidget(QOpenGLWidget):
             vec3 ambient;
             vec3 diffuse;
             vec3 specular;
-            int type;        // 0=点光源, 1=方向光, 2=聚光灯
+            int type;        // 0=点光源, 1=平面光, 2=聚光灯
             float innerAngle;
             float outerAngle;
         };
@@ -151,8 +151,14 @@ class GLWidget(QOpenGLWidget):
             return (ambient + diffuse + specular) * attenuation * light.intensity;
         }
 
-        vec3 calcDirectionalLight(Light light, vec3 norm, vec3 viewDir)
+        vec3 calcPlaneLight(Light light, vec3 norm, vec3 viewDir)
         {
+            // The plane emits only in light.direction.  Points behind the
+            // plane receive no contribution from this light.
+            float frontSide = dot(fs_in.FragPos - light.position, light.direction);
+            if (frontSide <= 0.0)
+                return vec3(0.0);
+
             vec3 ambient = light.ambient * materialAmbient;
             
             vec3 lightDir = normalize(-light.direction);
@@ -200,7 +206,7 @@ class GLWidget(QOpenGLWidget):
                 if(lights[i].type == 0)
                     result += calcPointLight(lights[i], norm, viewDir);
                 else if(lights[i].type == 1)
-                    result += calcDirectionalLight(lights[i], norm, viewDir);
+                    result += calcPlaneLight(lights[i], norm, viewDir);
                 else if(lights[i].type == 2)
                     result += calcSpotLight(lights[i], norm, viewDir);
             }
@@ -606,7 +612,6 @@ class GLWidget(QOpenGLWidget):
         # 设置视点
         view_pos_loc = glGetUniformLocation(self.shader_program, "viewPos")
         glUniform3fv(view_pos_loc, 1, self.scene.camera.position)
-        
         # 设置材质
         material_ambient_loc = glGetUniformLocation(self.shader_program, "materialAmbient")
         material_diffuse_loc = glGetUniformLocation(self.shader_program, "materialDiffuse")

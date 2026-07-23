@@ -36,7 +36,7 @@ CAMERA_ZOOM_SPEED = 0.1
 CAMERA_PAN_SPEED = 0.001
 
 # 文件配置
-SUPPORTED_MODEL_FORMATS = ['.obj', '.step', '.stp', '.iges', '.igs']
+SUPPORTED_MODEL_FORMATS = ['.obj', '.stl', '.step', '.stp', '.iges', '.igs']
 EXPORT_FORMAT_PNG = 'png'
 EXPORT_DPI = 300
 

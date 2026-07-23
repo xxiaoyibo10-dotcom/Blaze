@@ -16,6 +16,7 @@ release/
 *.log
 
 # Local model and star-catalog data (not published)
+/models/
 /F/
 /F1/
 /star_table_data/

@@ -7,7 +7,7 @@ class Light:
     """光源类 - 支持多种光源类型"""
     
     LIGHT_TYPE_POINT = 0      # 点光源
-    LIGHT_TYPE_DIRECTIONAL = 1  # 方向光
+    LIGHT_TYPE_DIRECTIONAL = 1  # 平面光（保留常量名以兼容现有场景）
     LIGHT_TYPE_SPOT = 2       # 聚光灯
     
     def __init__(self, light_type=LIGHT_TYPE_POINT, name="Light"):
@@ -97,14 +97,14 @@ class Light:
         self.outer_angle = max(self.inner_angle, min(90.0, outer))
     
     def set_direction(self, x, y, z):
-        """设置光源方向（用于方向光或聚光灯）"""
+        """设置光线传播方向（用于平面光或聚光灯）"""
         direction = np.array([x, y, z], dtype=np.float32)
         norm = np.linalg.norm(direction)
         if norm > 0:
             self.direction = direction / norm
 
     def set_direction_angles(self, x, y, z):
-        """Set a directional-light vector from XYZ Euler angles in degrees."""
+        """Set a plane-light or spot-light vector from XYZ Euler angles."""
         self.direction_angles = np.mod(
             np.array([x, y, z], dtype=np.float32), 360.0
         )
@@ -130,12 +130,8 @@ class Light:
     
     def get_position_vector(self):
         """获取齐次坐标位置向量"""
-        if self.light_type == Light.LIGHT_TYPE_DIRECTIONAL:
-            # 方向光：w = 0
-            return np.array([*self.position, 0.0], dtype=np.float32)
-        else:
-            # 点光源和聚光灯：w = 1
-            return np.array([*self.position, 1.0], dtype=np.float32)
+        # 平面光也有位置：该位置定义发光平面及其单侧照射空间。
+        return np.array([*self.position, 1.0], dtype=np.float32)
     
     def toggle(self):
         """切换光源启用状态"""
