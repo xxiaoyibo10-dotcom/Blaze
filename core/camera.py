@@ -77,6 +77,32 @@ class Camera:
     def get_view_matrix(self):
         """获取视图矩阵"""
         return look_at_matrix(self.position, self.target, self.up)
+
+    def set_equatorial_direction(self, ra_degrees, dec_degrees):
+        """从星表中心观察指定赤经、赤纬（度）；不改变视场角。"""
+        if not (math.isfinite(ra_degrees) and math.isfinite(dec_degrees)):
+            raise ValueError("赤经和赤纬必须是有限数值")
+        if not -90.0 <= dec_degrees <= 90.0:
+            raise ValueError("赤纬必须在 -90° 到 +90° 之间")
+        ra = math.radians(ra_degrees % 360.0)
+        dec = math.radians(dec_degrees)
+        direction = np.array([
+            math.cos(dec) * math.cos(ra),
+            math.sin(dec),
+            math.cos(dec) * math.sin(ra),
+        ], dtype=np.float32)
+        self.transform.position = np.zeros(3, dtype=np.float32)
+        self.target = direction * 200.0
+        self.up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        # 两极的视线与世界 Y 轴平行，使用赤纬切向量避免视图矩阵退化。
+        if abs(math.cos(dec)) < 1e-6:
+            self.up = np.array([
+                -math.sin(dec) * math.cos(ra), 0.0,
+                -math.sin(dec) * math.sin(ra),
+            ], dtype=np.float32)
+        self.update_distance()
+        self.rotation_x = -dec_degrees
+        self.rotation_y = math.degrees(math.atan2(-direction[0], -direction[2]))
     
     def rotate(self, dx, dy):
         """通过球面坐标旋转相机（围绕目标点）"""
@@ -146,6 +172,7 @@ class Camera:
         """重置相机为默认位置"""
         self.transform.position = np.array([10.0, 8.0, 10.0], dtype=np.float32)
         self.target = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+        self.up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
         self.rotation_x = 0.0
         self.rotation_y = 0.0
         self.update_distance()

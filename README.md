@@ -2,6 +2,14 @@
 
 Blaze 是一个基于 PyQt5 与 PyOpenGL 的三维光学图像模拟器，支持模型加载、点光源/平面光/聚光灯、星表背景、串口星表输入，以及离屏序列帧导出。
 
+## 1.9.3 更新
+
+- 修复自定义渲染分辨率未应用的问题，支持按设置输出 2048×2048 等尺寸。
+- 修复帧范围未应用的问题：包含起始帧、不包含结束帧，0–1 仅输出一帧；同步修正进度显示。
+- 在“相机 → 天区指向”中输入赤经、赤纬（度），点击“应用”，同步更新相机坐标与视口。相机移至原点，保留视场角；星表须保持默认变换。
+
+[1.9.3 发布说明](https://github.com/cnasdjlufhbasfu/Blaze/releases/tag/1.9.3) · [源码 ZIP](https://github.com/cnasdjlufhbasfu/Blaze/releases/download/1.9.3/Blaze-1.9.3-source.zip)（不含 Python 环境及本地模型、星表数据）
+
 ## 功能
 
 - OBJ、STL、STEP/STP 等模型的加载与基本光照渲染；

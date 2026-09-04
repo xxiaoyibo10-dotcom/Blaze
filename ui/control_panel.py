@@ -90,6 +90,36 @@ class CameraPanel(QWidget):
         target_layout.addWidget(self.target_z)
         target_group.setLayout(target_layout)
         layout.addWidget(target_group)
+
+        # 保留天区指向精度，避免编辑其他坐标时将目标点截断为两位小数。
+        for field in (self.pos_x, self.pos_y, self.pos_z,
+                      self.target_x, self.target_y, self.target_z):
+            field.setDecimals(6)
+
+        sky_group = QGroupBox("天区指向")
+        sky_layout = QVBoxLayout()
+        coordinates = QHBoxLayout()
+        self.right_ascension = QDoubleSpinBox()
+        self.right_ascension.setDecimals(6)
+        self.right_ascension.setRange(0.0, 360.0)
+        self.right_ascension.setSuffix("°")
+        self.declination = QDoubleSpinBox()
+        self.declination.setDecimals(6)
+        self.declination.setRange(-90.0, 90.0)
+        self.declination.setSuffix("°")
+        coordinates.addWidget(QLabel("赤经:"))
+        coordinates.addWidget(self.right_ascension)
+        coordinates.addWidget(QLabel("赤纬:"))
+        coordinates.addWidget(self.declination)
+        self.apply_sky_button = QPushButton("应用")
+        self.apply_sky_button.clicked.connect(self.apply_equatorial_direction)
+        coordinates.addWidget(self.apply_sky_button)
+        sky_layout.addLayout(coordinates)
+        note = QLabel("应用后相机移至原点，保持视场角；星表须保持默认变换。")
+        note.setWordWrap(True)
+        sky_layout.addWidget(note)
+        sky_group.setLayout(sky_layout)
+        layout.addWidget(sky_group)
         
         # 相机参数
         param_group = QGroupBox("相机参数")
@@ -148,6 +178,14 @@ class CameraPanel(QWidget):
         layout.addStretch()
         self.setLayout(layout)
     
+    def apply_equatorial_direction(self):
+        """原子更新相机、坐标输入框和视口。"""
+        self.camera.set_equatorial_direction(
+            self.right_ascension.value(), self.declination.value()
+        )
+        self.update_ui()
+        self.camera_changed.emit()
+
     def on_camera_param_changed(self):
         """相机参数改变"""
         self.camera.position = [self.pos_x.value(), self.pos_y.value(), self.pos_z.value()]
@@ -1443,6 +1481,7 @@ class RenderPanel(QWidget):
         self.end_frame = QSpinBox()
         self.end_frame.setRange(1, 1000000)
         self.end_frame.setValue(1000)
+        self.end_frame.setToolTip("不包含结束帧；起始 0、结束 1 仅输出第 0 帧")
         frame_layout.addWidget(self.end_frame)
         
         frame_layout.addWidget(QLabel("总帧数:"))
@@ -1775,8 +1814,39 @@ class RenderPanel(QWidget):
     
     def start_render(self):
         """开始渲染"""
+        if self.render_engine.is_rendering:
+            return
+        start = self.start_frame.value()
+        end = self.end_frame.value()
+        if end <= start:
+            self.add_log("结束帧必须大于起始帧（结束帧不包含在输出中）", "red")
+            return
+        pattern = self.filename_pattern.text().strip() or "frame_{:05d}"
+        try:
+            pattern.format(start)
+        except (ValueError, IndexError, KeyError) as exc:
+            self.add_log(f"文件名模式无效: {exc}", "red")
+            return
+        self.render_engine.update_config({
+            'start_frame': start,
+            'end_frame': end,
+            'total_frames': end - start,
+            'resolution': [self.custom_width.value(), self.custom_height.value()],
+            'format': self.output_format.currentData(),
+            'quality': self.jpeg_quality.value(),
+            'output_path': self.output_path.text(),
+            'filename_pattern': pattern,
+            'use_gpu': self.gpu_check.isChecked(),
+            'batch_size': self.batch_size.value(),
+        })
+        self.progress_bar.setValue(0)
+        self.render_btn.setEnabled(False)
+        self.pause_btn.setEnabled(True)
+        self.cancel_btn.setEnabled(True)
         self.render_started.emit()
-        self.render_engine.start_render()
+        success, message = self.render_engine.start_render()
+        if not success:
+            self.on_render_complete(False, message)
 
     def pause_render(self):
         """暂停渲染"""
@@ -1795,15 +1865,18 @@ class RenderPanel(QWidget):
         frame = self.preview_frame_input.value()
         self.render_engine.render_frame(frame, preview=True)
 
-    def on_progress_updated(self, progress):
+    def on_progress_updated(self, completed, total):
         """更新渲染进度"""
+        progress = int(completed * 100 / total) if total else 0
         self.progress_bar.setValue(progress)
-        self.progress_label.setText(f"渲染中... {progress}%")
+        self.progress_label.setText(f"渲染中... {completed}/{total} 帧 ({progress}%)")
 
-    def on_render_complete(self):
+    def on_render_complete(self, success, message):
         """渲染完成"""
-        self.progress_bar.setValue(100)
-        self.progress_label.setText("渲染完成")
+        if success:
+            self.progress_bar.setValue(100)
+        self.progress_label.setText(message)
+        self.add_log(message, "green" if success else "red")
         self.render_btn.setEnabled(True)
         self.pause_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
