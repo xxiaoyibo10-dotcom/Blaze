@@ -73,6 +73,24 @@ class Camera:
         """设置观察目标"""
         self.target = np.array([x, y, z], dtype=np.float32)
         self.update_distance()
+
+    def look_from(self, position, target):
+        """Place the camera at position and look directly at target."""
+        self.transform.position = np.asarray(position, dtype=np.float32)
+        self.target = np.asarray(target, dtype=np.float32)
+
+        direction = self.target - self.transform.position
+        norm = float(np.linalg.norm(direction))
+        if norm <= 1e-6:
+            self.update_distance()
+            return
+
+        direction /= norm
+        up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        if abs(float(np.dot(direction, up))) > 0.99:
+            up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+        self.up = up
+        self.update_distance()
     
     def get_view_matrix(self):
         """获取视图矩阵"""

@@ -37,6 +37,8 @@ class Scene:
         self.show_directional_light_plane = config.DIRECTIONAL_LIGHT_PLANE_ENABLED
         self.show_star_background = True
         self.selected_light = None
+        self._telemetry_target_model = None
+        self._telemetry_scene_origin = None
     
     # ============= 模型管理 =============
     
@@ -66,6 +68,78 @@ class Scene:
     def select_model(self, model):
         """选择模型"""
         self.selected_model = model
+
+    def get_telemetry_target_model(self):
+        keyword = config.TELEMETRY_TARGET_MODEL_KEYWORD.casefold()
+        return next(
+            (model for model in self.models if keyword in model.name.casefold()),
+            None,
+        )
+
+    def get_telemetry_camera_model(self):
+        return next(
+            (
+                model
+                for model in self.models
+                if model.name == config.TELEMETRY_CAMERA_MODEL_NAME
+            ),
+            None,
+        )
+
+    def get_telemetry_camera_position(self):
+        camera_model = self.get_telemetry_camera_model()
+        if camera_model is None:
+            return None
+        return camera_model.transform.position.copy()
+
+    def _get_or_create_telemetry_camera_model(self):
+        camera_model = self.get_telemetry_camera_model()
+        if camera_model is not None:
+            return camera_model
+
+        camera_model = self.create_model(config.TELEMETRY_CAMERA_MODEL_NAME, "sphere")
+        scale = config.TELEMETRY_CAMERA_MODEL_SCALE
+        camera_model.transform.set_scale(scale, scale, scale)
+        camera_model.colors = np.tile(
+            np.array([0.2, 0.6, 1.0], dtype=np.float32),
+            (len(camera_model.vertices), 1),
+        )
+        camera_model.geometry_version += 1
+        return camera_model
+
+    def update_telemetry_target(
+        self,
+        chaser_position,
+        target_position,
+        reset_reference=False,
+    ):
+        """Update AEHF and the main-camera position using real metre offsets."""
+        target_model = self.get_telemetry_target_model()
+        if target_model is None:
+            self._reset_telemetry_target_state()
+            return None
+
+        camera_model = self._get_or_create_telemetry_camera_model()
+        chaser_eci = np.asarray(chaser_position, dtype=np.float64)
+        target_eci = np.asarray(target_position, dtype=np.float64)
+
+        if (
+            reset_reference
+            or target_model is not self._telemetry_target_model
+            or self._telemetry_scene_origin is None
+        ):
+            self._telemetry_target_model = target_model
+            self._telemetry_scene_origin = chaser_eci.copy()
+
+        camera_scene_position = chaser_eci - self._telemetry_scene_origin
+        target_scene_position = target_eci - self._telemetry_scene_origin
+        target_model.transform.set_position(*target_scene_position)
+        camera_model.transform.set_position(*camera_scene_position)
+        return target_model
+
+    def _reset_telemetry_target_state(self):
+        self._telemetry_target_model = None
+        self._telemetry_scene_origin = None
     
     def deselect_model(self):
         """取消选择"""
@@ -173,6 +247,7 @@ class Scene:
         self.light_manager = LightManager()
         self.selected_model = None
         self.selected_light = None
+        self._reset_telemetry_target_state()
     
     def clear(self):
         """清空场景内容"""
@@ -180,6 +255,7 @@ class Scene:
         self.light_manager.clear()
         self.selected_model = None
         self.selected_light = None
+        self._reset_telemetry_target_state()
 
     def load_material(self, filepath):
         """加载材质到当前选中的模型"""

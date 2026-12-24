@@ -41,21 +41,21 @@ class ModelParametersDialog(QDialog):
         
         pos_layout.addWidget(QLabel("X:"))
         self.pos_x = QDoubleSpinBox()
-        self.pos_x.setRange(-10000, 10000)
+        self.pos_x.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_x.setValue(0.0)
         self.pos_x.setSingleStep(0.1)
         pos_layout.addWidget(self.pos_x)
         
         pos_layout.addWidget(QLabel("Y:"))
         self.pos_y = QDoubleSpinBox()
-        self.pos_y.setRange(-10000, 10000)
+        self.pos_y.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_y.setValue(0.0)
         self.pos_y.setSingleStep(0.1)
         pos_layout.addWidget(self.pos_y)
         
         pos_layout.addWidget(QLabel("Z:"))
         self.pos_z = QDoubleSpinBox()
-        self.pos_z.setRange(-10000, 10000)
+        self.pos_z.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_z.setValue(0.0)
         self.pos_z.setSingleStep(0.1)
         pos_layout.addWidget(self.pos_z)
@@ -200,6 +200,8 @@ class MainWindow(QMainWindow):
         # 创建场景（调用core.scene）
         self.scene = Scene()
         self._initial_status_message = "就绪"
+        self.view_mode = "god"
+        self._god_camera_state = None
         self._load_initial_scene()
         self._setup_serial_receiver()
         
@@ -217,6 +219,7 @@ class MainWindow(QMainWindow):
         self.control_panel.light_changed.connect(self.on_light_changed)
         self.control_panel.model_changed.connect(self.on_model_changed)
         self.control_panel.scene_changed.connect(self.on_scene_changed)
+        self.control_panel.telemetry_received.connect(self.on_panel_telemetry_received)
         self.control_panel.set_gl_widget(self.gl_widget)
         
         # 添加控制面板为Dock窗口
@@ -280,6 +283,7 @@ class MainWindow(QMainWindow):
         self.serial_receiver.status_changed.connect(self.on_serial_status_changed)
         self.serial_receiver.rows_changed.connect(self.on_serial_rows_changed)
         self.serial_receiver.frame_ready.connect(self.on_serial_frame_ready)
+        self.serial_receiver.telemetry_received.connect(self.on_serial_telemetry_received)
         self.serial_receiver.error.connect(self.on_serial_error)
 
         self._serial_pending_apply = False
@@ -362,6 +366,30 @@ class MainWindow(QMainWindow):
         self._serial_pending_apply = False
         self._serial_apply_timer.stop()
         self.apply_serial_star_data(data)
+
+    def on_serial_telemetry_received(self, frame):
+        self._serial_pending_apply = False
+        self._serial_apply_timer.stop()
+        is_first = self.serial_receiver.telemetry_frame_count == 1
+        target_model = self.scene.update_telemetry_target(
+            frame.chaser_position,
+            frame.target_position,
+            reset_reference=is_first,
+        )
+        if target_model is None:
+            self.statusBar().showMessage(
+                "收到串口遥测，但未找到名称包含 AEHF 的目标模型"
+            )
+            return
+
+        self._handle_telemetry_visual_update(frame)
+        self.statusBar().showMessage(
+            f"串口遥测：已接收 {self.serial_receiver.telemetry_frame_count} 帧，"
+            f"当前时间 {frame.time:.3f} s"
+        )
+
+    def on_panel_telemetry_received(self, frame, _is_first):
+        self._handle_telemetry_visual_update(frame)
 
     def on_serial_error(self, message):
         self.statusBar().showMessage(f"串口错误: {message}")
@@ -480,6 +508,102 @@ class MainWindow(QMainWindow):
         frame_btn = QPushButton("框选所有")
         frame_btn.clicked.connect(self.frame_all)
         toolbar.addWidget(frame_btn)
+
+        self.god_view_button = QPushButton("上帝视角")
+        self.god_view_button.setCheckable(True)
+        self.god_view_button.setChecked(True)
+        self.god_view_button.clicked.connect(lambda: self.set_view_mode("god"))
+        toolbar.addWidget(self.god_view_button)
+
+        self.camera_view_button = QPushButton("相机视角")
+        self.camera_view_button.setCheckable(True)
+        self.camera_view_button.clicked.connect(lambda: self.set_view_mode("camera"))
+        toolbar.addWidget(self.camera_view_button)
+
+    def _capture_camera_state(self):
+        camera = self.scene.camera
+        return {
+            "position": camera.transform.position.copy(),
+            "target": camera.target.copy(),
+            "up": camera.up.copy(),
+            "rotation_x": camera.rotation_x,
+            "rotation_y": camera.rotation_y,
+            "distance": camera.distance,
+            "fov": camera.fov,
+            "focal_length": camera.focal_length,
+        }
+
+    def _restore_camera_state(self, state):
+        camera = self.scene.camera
+        camera.transform.position = state["position"].copy()
+        camera.target = state["target"].copy()
+        camera.up = state["up"].copy()
+        camera.rotation_x = state["rotation_x"]
+        camera.rotation_y = state["rotation_y"]
+        camera.distance = state["distance"]
+        camera.fov = state["fov"]
+        camera.focal_length = state["focal_length"]
+
+    def _apply_telemetry_camera_view(self):
+        camera_model = self.scene.get_telemetry_camera_model()
+        target_model = self.scene.get_telemetry_target_model()
+        if camera_model is None or target_model is None:
+            return False
+
+        camera_model.visible = False
+        self.scene.camera.look_from(
+            camera_model.transform.position,
+            target_model.transform.position,
+        )
+        return True
+
+    def _handle_telemetry_visual_update(self, frame):
+        camera_model = self.scene.get_telemetry_camera_model()
+        target_model = self.scene.get_telemetry_target_model()
+        if camera_model is None or target_model is None:
+            return
+
+        if self.view_mode == "camera":
+            if self._apply_telemetry_camera_view():
+                self.control_panel.camera_panel.update_ui()
+        else:
+            camera_model.visible = True
+
+        if self.control_panel.model_panel.current_model is target_model:
+            self.control_panel.model_panel.update_model_params()
+        self.gl_widget.update()
+
+    def set_view_mode(self, mode):
+        if mode not in {"god", "camera"}:
+            return
+
+        self.god_view_button.setChecked(mode == "god")
+        self.camera_view_button.setChecked(mode == "camera")
+        if self.view_mode == mode:
+            return
+
+        if mode == "camera":
+            self._god_camera_state = self._capture_camera_state()
+            self.view_mode = "camera"
+            self.gl_widget.camera_controls_enabled = False
+            if self._apply_telemetry_camera_view():
+                self.control_panel.camera_panel.update_ui()
+                self.statusBar().showMessage("已切换到相机视角")
+            else:
+                self.statusBar().showMessage("已切换到相机视角，等待遥测数据")
+        else:
+            self.view_mode = "god"
+            self.gl_widget.camera_controls_enabled = True
+            camera_model = self.scene.get_telemetry_camera_model()
+            if camera_model is not None:
+                camera_model.visible = True
+            if self._god_camera_state is not None:
+                self._restore_camera_state(self._god_camera_state)
+                self._god_camera_state = None
+            self.control_panel.update_panels()
+            self.statusBar().showMessage("已切换到上帝视角")
+
+        self.gl_widget.update()
     
     def open_model(self):
         """打开模型"""
@@ -562,6 +686,18 @@ class MainWindow(QMainWindow):
 
     def on_model_changed(self):
         """模型参数改变"""
+        if self.view_mode == "camera":
+            if self._apply_telemetry_camera_view():
+                self.control_panel.camera_panel.update_ui()
+            else:
+                self.statusBar().showMessage("相机视角等待遥测数据")
+
+        target_model = self.scene.get_telemetry_target_model()
+        if (
+            target_model is not None
+            and self.control_panel.model_panel.current_model is target_model
+        ):
+            self.control_panel.model_panel.update_model_params()
         self.gl_widget.update()
 
     def on_scene_changed(self):

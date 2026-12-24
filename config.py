@@ -4,7 +4,8 @@ import os
 # 窗口配置
 WINDOW_WIDTH = 1400
 WINDOW_HEIGHT = 900
-WINDOW_TITLE = "Blaze"
+APP_VERSION = "2.1.1"
+WINDOW_TITLE = f"Blaze {APP_VERSION}"
 
 # OpenGL 配置
 OPENGL_VERSION = (3, 3)
@@ -41,12 +42,16 @@ EXPORT_FORMAT_PNG = 'png'
 EXPORT_DPI = 300
 
 # Serial star-table input
-SERIAL_DEFAULT_PORT = "COM7"
+SERIAL_DEFAULT_PORT = "COM6"
 SERIAL_DEFAULT_BAUD = 115200
 SERIAL_STAR_RADIUS = 200.0
 SERIAL_STAR_POINT_SIZE = 7.0
 SERIAL_RECEIVE_MAX_ROWS = 1000000
 SERIAL_MAX_POINTS = 60000
+TELEMETRY_TARGET_MODEL_KEYWORD = "AEHF"
+SCENE_POSITION_LIMIT = 50_000_000.0
+TELEMETRY_CAMERA_MODEL_NAME = "遥测相机"
+TELEMETRY_CAMERA_MODEL_SCALE = 5.0
 
 # Star-catalog appearance.  Temperature colours are used as a visually
 # plausible fallback when the source catalogue has no spectral/colour-index

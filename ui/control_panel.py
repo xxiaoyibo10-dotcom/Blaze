@@ -34,19 +34,19 @@ class CameraPanel(QWidget):
         pos_layout = QHBoxLayout()
         
         self.pos_x = QDoubleSpinBox()
-        self.pos_x.setRange(-70000, 70000)
+        self.pos_x.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_x.setValue(self.camera.position[0])
         self.pos_x.setSingleStep(0.1)
         self.pos_x.valueChanged.connect(self.on_camera_param_changed)
         
         self.pos_y = QDoubleSpinBox()
-        self.pos_y.setRange(-70000, 70000)
+        self.pos_y.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_y.setValue(self.camera.position[1])
         self.pos_y.setSingleStep(0.1)
         self.pos_y.valueChanged.connect(self.on_camera_param_changed)
         
         self.pos_z = QDoubleSpinBox()
-        self.pos_z.setRange(-70000, 70000)
+        self.pos_z.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_z.setValue(self.camera.position[2])
         self.pos_z.setSingleStep(0.1)
         self.pos_z.valueChanged.connect(self.on_camera_param_changed)
@@ -65,19 +65,19 @@ class CameraPanel(QWidget):
         target_layout = QHBoxLayout()
         
         self.target_x = QDoubleSpinBox()
-        self.target_x.setRange(-1000, 1000)
+        self.target_x.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.target_x.setValue(self.camera.target[0])
         self.target_x.setSingleStep(0.1)
         self.target_x.valueChanged.connect(self.on_camera_param_changed)
         
         self.target_y = QDoubleSpinBox()
-        self.target_y.setRange(-1000, 1000)
+        self.target_y.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.target_y.setValue(self.camera.target[1])
         self.target_y.setSingleStep(0.1)
         self.target_y.valueChanged.connect(self.on_camera_param_changed)
         
         self.target_z = QDoubleSpinBox()
-        self.target_z.setRange(-1000, 1000)
+        self.target_z.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.target_z.setValue(self.camera.target[2])
         self.target_z.setSingleStep(0.1)
         self.target_z.valueChanged.connect(self.on_camera_param_changed)
@@ -152,7 +152,7 @@ class CameraPanel(QWidget):
         # 距离
         distance_layout = QHBoxLayout()
         self.distance = QDoubleSpinBox()
-        self.distance.setRange(0.1, 500)
+        self.distance.setRange(0.1, config.SCENE_POSITION_LIMIT)
         self.distance.setValue(self.camera.distance)
         self.distance.setSingleStep(0.1)
         self.distance.valueChanged.connect(self.on_distance_changed)
@@ -823,19 +823,19 @@ class ModelPanel(QWidget):
         pos_layout = QHBoxLayout()
 
         self.pos_x = QDoubleSpinBox()
-        self.pos_x.setRange(-70000, 70000)
+        self.pos_x.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_x.setSingleStep(0.1)
         self.pos_x.setDecimals(2)
         self.pos_x.valueChanged.connect(self.on_model_param_changed)
 
         self.pos_y = QDoubleSpinBox()
-        self.pos_y.setRange(-70000, 70000)
+        self.pos_y.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_y.setSingleStep(0.1)
         self.pos_y.setDecimals(2)
         self.pos_y.valueChanged.connect(self.on_model_param_changed)
 
         self.pos_z = QDoubleSpinBox()
-        self.pos_z.setRange(-70000, 70000)
+        self.pos_z.setRange(-config.SCENE_POSITION_LIMIT, config.SCENE_POSITION_LIMIT)
         self.pos_z.setSingleStep(0.1)
         self.pos_z.setDecimals(2)
         self.pos_z.valueChanged.connect(self.on_model_param_changed)
@@ -1109,6 +1109,7 @@ class SerialPanel(QWidget):
     """Serial-port receiver for star-catalog data."""
 
     model_changed = pyqtSignal()
+    telemetry_received = pyqtSignal(object, bool)
 
     def __init__(self, scene, parent=None):
         super().__init__(parent)
@@ -1117,6 +1118,7 @@ class SerialPanel(QWidget):
         self._pending_apply = False
         self._last_applied_count = 0
         self._has_framed_serial_model = False
+        self._telemetry_target_warning_shown = False
 
         self.setup_ui()
         self._connect_receiver()
@@ -1236,6 +1238,7 @@ class SerialPanel(QWidget):
         layout.addLayout(action_layout)
 
         self.stats_label = QLabel("已接收 0 行")
+        self.stats_label.setWordWrap(True)
         layout.addWidget(self.stats_label)
 
         log_group = QGroupBox("串口日志")
@@ -1247,7 +1250,10 @@ class SerialPanel(QWidget):
         log_group.setLayout(log_layout)
         layout.addWidget(log_group)
 
-        hint = QLabel("推荐发送: BEGIN、每行 ra,dec,mag 或 x,y,z、END。END 会立即刷新。")
+        hint = QLabel(
+            "支持文本星表（BEGIN、每行 ra,dec,mag 或 x,y,z、END）"
+            "以及 MATLAB send.m 的 119 字节遥测帧。"
+        )
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -1258,6 +1264,7 @@ class SerialPanel(QWidget):
         self.receiver.status_changed.connect(self.on_status_changed)
         self.receiver.rows_changed.connect(self.on_rows_changed)
         self.receiver.frame_ready.connect(self.on_frame_ready)
+        self.receiver.telemetry_received.connect(self.on_telemetry_received)
         self.receiver.error.connect(self.on_receiver_error)
 
     def refresh_ports(self):
@@ -1310,6 +1317,7 @@ class SerialPanel(QWidget):
         self._pending_apply = False
         self._last_applied_count = 0
         self._has_framed_serial_model = False
+        self._telemetry_target_warning_shown = False
 
     def on_status_changed(self, message):
         self.status_label.setText(message)
@@ -1323,6 +1331,32 @@ class SerialPanel(QWidget):
         self._pending_apply = False
         self.apply_received_data(data)
 
+    def on_telemetry_received(self, frame):
+        self._pending_apply = False
+        is_first = self.receiver.telemetry_frame_count == 1
+        self.stats_label.setText(
+            f"已接收 {self.receiver.telemetry_frame_count} 帧遥测数据"
+            f"（当前时间 {frame.time:.3f} s）"
+        )
+        self.add_log(frame.format_log(), "green")
+
+        target_model = self.scene.update_telemetry_target(
+            frame.chaser_position,
+            frame.target_position,
+            reset_reference=is_first,
+        )
+        if target_model is None:
+            if not self._telemetry_target_warning_shown:
+                self.add_log(
+                    "未找到名称包含 AEHF 的目标模型，请先打开 AEHF 模型。",
+                    "orange",
+                )
+                self._telemetry_target_warning_shown = True
+            return
+
+        self._telemetry_target_warning_shown = False
+        self.telemetry_received.emit(frame, is_first)
+
     def on_receiver_error(self, message):
         self.add_log(message, "red")
 
@@ -1335,6 +1369,10 @@ class SerialPanel(QWidget):
             self.apply_received_data()
 
     def apply_received_data(self, data=None):
+        if self.receiver.stream_mode == "telemetry":
+            self.add_log("当前为 119 字节遥测数据流，数据已自动显示在串口日志中。", "orange")
+            return
+
         raw_data = data if data is not None else self.receiver.rows_as_array()
         if raw_data is None or len(raw_data) == 0:
             self.add_log("还没有收到可应用的数据", "orange")
@@ -1913,6 +1951,7 @@ class ControlPanel(QWidget):
     light_changed = pyqtSignal()
     model_changed = pyqtSignal()
     scene_changed = pyqtSignal()
+    telemetry_received = pyqtSignal(object, bool)
 
     def __init__(self, scene, parent=None):
         super().__init__(parent)
@@ -1959,6 +1998,7 @@ class ControlPanel(QWidget):
         # 串口标签页
         self.serial_panel = SerialPanel(self.scene)
         self.serial_panel.model_changed.connect(self.model_changed)
+        self.serial_panel.telemetry_received.connect(self.telemetry_received)
         self.tabs.addTab(self.serial_panel, "串口")
 
         layout.addWidget(self.tabs)

@@ -34,6 +34,7 @@ class GLWidget(QOpenGLWidget):
         # 鼠标交互
         self.mouse_down = False
         self.last_mouse_pos = QPoint(0, 0)
+        self.camera_controls_enabled = True
         self.setFocusPolicy(Qt.StrongFocus)
         
         # 定时器用于更新
@@ -820,7 +821,7 @@ class GLWidget(QOpenGLWidget):
     
     def mousePressEvent(self, event: QMouseEvent):
         """鼠标按下"""
-        if event.button() == Qt.LeftButton:
+        if self.camera_controls_enabled and event.button() == Qt.LeftButton:
             self.mouse_down = True
             self.last_mouse_pos = event.pos()
     
@@ -831,7 +832,7 @@ class GLWidget(QOpenGLWidget):
     
     def mouseMoveEvent(self, event: QMouseEvent):
         """鼠标移动"""
-        if self.mouse_down:
+        if self.camera_controls_enabled and self.mouse_down:
             delta = event.pos() - self.last_mouse_pos
             dx = delta.x()
             dy = delta.y()
@@ -848,6 +849,8 @@ class GLWidget(QOpenGLWidget):
     
     def wheelEvent(self, event: QWheelEvent):
         """鼠标滚轮"""
+        if not self.camera_controls_enabled:
+            return
         delta = event.angleDelta().y()
         if delta > 0:
             self.scene.camera.zoom(-1)
