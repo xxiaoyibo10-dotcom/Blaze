@@ -4,7 +4,7 @@ import os
 # 窗口配置
 WINDOW_WIDTH = 1400
 WINDOW_HEIGHT = 900
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 WINDOW_TITLE = f"Blaze {APP_VERSION}"
 
 # OpenGL 配置
@@ -52,6 +52,8 @@ TELEMETRY_TARGET_MODEL_KEYWORD = "AEHF"
 SCENE_POSITION_LIMIT = 50_000_000.0
 TELEMETRY_CAMERA_MODEL_NAME = "遥测相机"
 TELEMETRY_CAMERA_MODEL_SCALE = 5.0
+STAR_BACKGROUND_MIN_RADIUS = 200.0
+STAR_BACKGROUND_RANGE_MARGIN = 1.5
 
 # Star-catalog appearance.  Temperature colours are used as a visually
 # plausible fallback when the source catalogue has no spectral/colour-index

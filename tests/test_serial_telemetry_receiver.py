@@ -9,7 +9,7 @@ import numpy as np
 from PyQt5.QtWidgets import QApplication
 from core.camera import Camera
 from core.scene import Scene
-from ui.control_panel import CameraPanel, ModelPanel, SerialPanel
+from ui.control_panel import CameraPanel, LightPanel, ModelPanel, SerialPanel
 from utils.serial_star_receiver import (
     SerialStarReceiver,
     TELEMETRY_FOOTER,
@@ -148,9 +148,19 @@ class SerialTelemetryReceiverTests(unittest.TestCase):
             (1010.0, 2020.0, 3005.0),
             reset_reference=True,
         )
+        self.assertAlmostEqual(
+            scene.get_telemetry_distance(),
+            np.linalg.norm([10.0, 20.0, 5.0]),
+            places=5,
+        )
+        np.testing.assert_allclose(scene.get_telemetry_origin_eci(), [1000.0, 2000.0, 3000.0])
+        np.testing.assert_allclose(scene.get_telemetry_chaser_eci(), [1000.0, 2000.0, 3000.0])
+        np.testing.assert_allclose(scene.get_telemetry_target_eci(), [1010.0, 2020.0, 3005.0])
         camera_position = scene.get_telemetry_camera_position()
         np.testing.assert_allclose(camera_position, [0.0, 0.0, 0.0])
         np.testing.assert_allclose(target_model.transform.position, [10.0, 20.0, 5.0])
+        default_light = scene.light_manager.lights[0]
+        np.testing.assert_allclose(default_light.position, [15.0, 25.0, 10.0])
 
         scene.update_telemetry_target(
             (1002.0, 2005.0, 3001.0),
@@ -159,14 +169,60 @@ class SerialTelemetryReceiverTests(unittest.TestCase):
         camera_position = scene.get_telemetry_camera_position()
         np.testing.assert_allclose(camera_position, [2.0, 5.0, 1.0])
         np.testing.assert_allclose(target_model.transform.position, [15.0, 26.0, 7.0])
+        np.testing.assert_allclose(default_light.position, [20.0, 31.0, 12.0])
+        np.testing.assert_allclose(
+            default_light.position - target_model.transform.position,
+            [5.0, 5.0, 5.0],
+        )
         np.testing.assert_allclose(
             target_model.transform.position - camera_position,
             [13.0, 21.0, 6.0],
         )
 
+    def test_star_background_expands_to_cover_telemetry_positions(self):
+        scene = Scene()
+        scene.create_model("AEHF.obj", "sphere")
+        star_model = scene.create_model("星表", "custom")
+        star_model.is_star_background = True
+        star_model.set_point_cloud(
+            np.array(
+                [
+                    [200.0, 0.0, 0.0],
+                    [-200.0, 0.0, 0.0],
+                    [0.0, 200.0, 0.0],
+                    [0.0, -200.0, 0.0],
+                    [0.0, 0.0, 200.0],
+                    [0.0, 0.0, -200.0],
+                ],
+                dtype=np.float32,
+            )
+        )
+
+        scene.update_telemetry_target(
+            (1000.0, 0.0, 0.0),
+            (2000.0, 0.0, 0.0),
+            reset_reference=True,
+        )
+
+        self.assertGreaterEqual(scene._star_background_radius, 1500.0)
+        self.assertGreaterEqual(star_model.transform.scale[0] * 200.0, 1500.0)
+
+        scene.camera.transform.position = np.array([0.0, 0.0, 600.0], dtype=np.float32)
+        scene.ensure_camera_far_for_star_background()
+        self.assertGreaterEqual(
+            scene.camera.far,
+            600.0 + scene._star_background_radius * 1.25,
+        )
+
+        scene.frame_all()
+        self.assertAlmostEqual(float(scene.camera.target[0]), 500.0, delta=10.0)
+
     def test_position_inputs_cover_full_excel_coordinate_range(self):
         model_panel = ModelPanel(Scene())
-        camera_panel = CameraPanel(Camera())
+        camera = Camera()
+        camera.position = [0.0, 0.0, 0.0]
+        camera.set_target(10.0, 20.0, 5.0)
+        camera_panel = CameraPanel(camera)
         required_limit = 39_655_936.0
 
         self.assertGreaterEqual(model_panel.pos_x.maximum(), required_limit)
@@ -174,6 +230,52 @@ class SerialTelemetryReceiverTests(unittest.TestCase):
         self.assertGreaterEqual(camera_panel.target_x.maximum(), required_limit)
         model_panel.close()
         camera_panel.close()
+
+    def test_panels_display_eci_coordinates_and_edit_back_to_local(self):
+        scene = Scene()
+        target_model = scene.create_model("AEHF.obj", "sphere")
+        origin = np.array([1000.0, 2000.0, 3000.0])
+        scene.update_telemetry_target(
+            origin,
+            (1010.0, 2020.0, 3005.0),
+            reset_reference=True,
+        )
+
+        model_panel = ModelPanel(scene)
+        model_panel.current_model = target_model
+        model_panel.update_model_params()
+        self.assertAlmostEqual(model_panel.pos_x.value(), 1010.0, places=4)
+        self.assertAlmostEqual(model_panel.pos_y.value(), 2020.0, places=4)
+        model_panel.pos_x.setValue(1012.0)
+        self.assertAlmostEqual(
+            float(target_model.transform.position[0]),
+            12.0,
+            places=4,
+        )
+        model_panel.close()
+
+        camera = Camera()
+        camera.position = [0.0, 0.0, 0.0]
+        camera.set_target(10.0, 20.0, 5.0)
+        camera_panel = CameraPanel(camera)
+        camera_panel.update_ui(origin, origin)
+        self.assertAlmostEqual(camera_panel.pos_x.value(), 1000.0, places=4)
+        self.assertAlmostEqual(camera_panel.target_x.value(), 1010.0, places=4)
+        camera_panel.pos_x.setValue(1003.0)
+        self.assertAlmostEqual(float(camera_panel.camera.position[0]), 3.0, places=4)
+        camera_panel.close()
+
+        light_panel = LightPanel(scene)
+        light_panel.update_light_params()
+        self.assertAlmostEqual(light_panel.light_pos_x.value(), 1015.0, places=4)
+        self.assertAlmostEqual(light_panel.light_pos_y.value(), 2025.0, places=4)
+        light_panel.light_pos_x.setValue(1020.0)
+        self.assertAlmostEqual(
+            float(light_panel.current_light.position[0]),
+            20.0,
+            places=4,
+        )
+        light_panel.close()
 
 
 if __name__ == "__main__":

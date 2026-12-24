@@ -458,6 +458,21 @@ class GLWidget(QOpenGLWidget):
             self.scene.camera.far
         )
         view_matrix = self.scene.camera.get_view_matrix()
+
+        background_models = [
+            model
+            for model in self.scene.models
+            if self.scene.is_model_renderable(model)
+            and getattr(model, "is_star_background", False)
+        ]
+        if background_models:
+            glDisable(GL_DEPTH_TEST)
+            glDepthMask(GL_FALSE)
+            background_projection = self._star_background_projection(aspect_ratio)
+            for model in background_models:
+                self._draw_model(model, view_matrix, background_projection)
+            glDepthMask(GL_TRUE)
+            glEnable(GL_DEPTH_TEST)
         
         # 绘制网格
         if self.scene.show_grid and self.vao_grid:
@@ -469,7 +484,10 @@ class GLWidget(QOpenGLWidget):
         
         # 绘制模型
         for model in self.scene.models:
-            if self.scene.is_model_renderable(model):
+            if (
+                self.scene.is_model_renderable(model)
+                and not getattr(model, "is_star_background", False)
+            ):
                 self._draw_model(model, view_matrix, proj_matrix)
         
         # 绘制光源指示器
@@ -477,6 +495,24 @@ class GLWidget(QOpenGLWidget):
             for light in self.scene.light_manager.lights:
                 if light.visible:
                     self._draw_light_indicator(light, view_matrix, proj_matrix)
+
+    def _star_background_projection(self, aspect_ratio):
+        """Use a dedicated depth range so distant stars remain visible."""
+        radius = self.scene._star_background_radius
+        if radius is None or radius <= 0.0:
+            radius = config.STAR_BACKGROUND_MIN_RADIUS
+
+        camera_distance = float(np.linalg.norm(self.scene.camera.position))
+        min_distance = abs(camera_distance - radius)
+        max_distance = camera_distance + radius
+        near = max(0.01, min_distance * 0.005)
+        far = max(near + 1.0, max_distance * 1.05 + 1.0)
+        return perspective_matrix(
+            self.scene.camera.fov,
+            aspect_ratio,
+            near,
+            far,
+        )
     
     def _draw_grid(self, view_matrix, proj_matrix):
         """绘制网格"""

@@ -29,8 +29,8 @@ excelPath = fullfile(scriptDir, '..', 'telemetry_data', ...
     '小光电模拟器通讯数据0520.xlsx');
 A = readmatrix(excelPath, 'Range', 'A2:W18322');
 step = 1;
-firstExcelRow = 15603;
-lastExcelRow = 15802;
+firstExcelRow = 15657;
+lastExcelRow = 15999;
 i  = firstExcelRow - 1;
 lastRow = lastExcelRow - 1;
 ErrFlag = 0;

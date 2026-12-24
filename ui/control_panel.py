@@ -23,6 +23,8 @@ class CameraPanel(QWidget):
     def __init__(self, camera, parent=None):
         super().__init__(parent)
         self.camera = camera
+        self.position_offset = np.zeros(3, dtype=np.float64)
+        self.target_offset = np.zeros(3, dtype=np.float64)
         self.setup_ui()
     
     def setup_ui(self):
@@ -168,11 +170,8 @@ class CameraPanel(QWidget):
         btn_layout = QHBoxLayout()
         reset_btn = QPushButton("重置")
         reset_btn.clicked.connect(self.reset_camera)
-        frame_btn = QPushButton("框选所有")
-        frame_btn.clicked.connect(self.frame_all)
         
         btn_layout.addWidget(reset_btn)
-        btn_layout.addWidget(frame_btn)
         layout.addLayout(btn_layout)
         
         layout.addStretch()
@@ -188,8 +187,16 @@ class CameraPanel(QWidget):
 
     def on_camera_param_changed(self):
         """相机参数改变"""
-        self.camera.position = [self.pos_x.value(), self.pos_y.value(), self.pos_z.value()]
-        self.camera.set_target(self.target_x.value(), self.target_y.value(), self.target_z.value())
+        position = np.array(
+            [self.pos_x.value(), self.pos_y.value(), self.pos_z.value()],
+            dtype=np.float64,
+        ) - self.position_offset
+        target = np.array(
+            [self.target_x.value(), self.target_y.value(), self.target_z.value()],
+            dtype=np.float64,
+        ) - self.target_offset
+        self.camera.position = position.astype(np.float32)
+        self.camera.set_target(*target.astype(np.float32))
         self.camera.update_distance()
         self.camera_changed.emit()
     
@@ -219,12 +226,21 @@ class CameraPanel(QWidget):
         self.update_ui()
         self.camera_changed.emit()
     
-    def frame_all(self):
-        """框选所有"""
-        self.camera_changed.emit()
-    
-    def update_ui(self):
+    def update_ui(self, position_offset=None, target_offset=None):
         """更新UI显示"""
+        self.position_offset = (
+            np.zeros(3, dtype=np.float64)
+            if position_offset is None
+            else np.asarray(position_offset, dtype=np.float64)
+        )
+        self.target_offset = (
+            np.zeros(3, dtype=np.float64)
+            if target_offset is None
+            else np.asarray(target_offset, dtype=np.float64)
+        )
+        position = np.asarray(self.camera.position, dtype=np.float64) + self.position_offset
+        target = np.asarray(self.camera.target, dtype=np.float64) + self.target_offset
+
         self.pos_x.blockSignals(True)
         self.pos_y.blockSignals(True)
         self.pos_z.blockSignals(True)
@@ -235,12 +251,12 @@ class CameraPanel(QWidget):
         self.focal_length.blockSignals(True)
         self.distance.blockSignals(True)
         
-        self.pos_x.setValue(self.camera.position[0])
-        self.pos_y.setValue(self.camera.position[1])
-        self.pos_z.setValue(self.camera.position[2])
-        self.target_x.setValue(self.camera.target[0])
-        self.target_y.setValue(self.camera.target[1])
-        self.target_z.setValue(self.camera.target[2])
+        self.pos_x.setValue(position[0])
+        self.pos_y.setValue(position[1])
+        self.pos_z.setValue(position[2])
+        self.target_x.setValue(target[0])
+        self.target_y.setValue(target[1])
+        self.target_z.setValue(target[2])
         self.fov_slider.setValue(int(self.camera.fov))
         self.focal_length.setValue(self.camera.focal_length)
         self.distance.setValue(self.camera.distance)
@@ -255,9 +271,9 @@ class CameraPanel(QWidget):
         self.focal_length.blockSignals(False)
         self.distance.blockSignals(False)
 
-    def update_params(self):
+    def update_params(self, position_offset=None, target_offset=None):
         """更新相机参数显示（别名）"""
-        self.update_ui()
+        self.update_ui(position_offset, target_offset)
 
 
 class LightPanel(QWidget):
@@ -269,6 +285,7 @@ class LightPanel(QWidget):
         super().__init__(parent)
         self.scene = scene
         self.current_light = None
+        self.position_offset = np.zeros(3, dtype=np.float64)
         self.setup_ui()
     
     def setup_ui(self):
@@ -320,17 +337,26 @@ class LightPanel(QWidget):
         pos_layout = QHBoxLayout()
         
         self.light_pos_x = QDoubleSpinBox() # X坐标
-        self.light_pos_x.setRange(-1000, 1000) # 范围
+        self.light_pos_x.setRange(
+            -config.SCENE_POSITION_LIMIT,
+            config.SCENE_POSITION_LIMIT,
+        )
         self.light_pos_x.setSingleStep(0.1) # 步长
         self.light_pos_x.valueChanged.connect(self.on_param_changed) # 连接信号
         
         self.light_pos_y = QDoubleSpinBox()
-        self.light_pos_y.setRange(-1000, 1000)
+        self.light_pos_y.setRange(
+            -config.SCENE_POSITION_LIMIT,
+            config.SCENE_POSITION_LIMIT,
+        )
         self.light_pos_y.setSingleStep(0.1)
         self.light_pos_y.valueChanged.connect(self.on_param_changed)
         
         self.light_pos_z = QDoubleSpinBox()
-        self.light_pos_z.setRange(-1000, 1000)
+        self.light_pos_z.setRange(
+            -config.SCENE_POSITION_LIMIT,
+            config.SCENE_POSITION_LIMIT,
+        )
         self.light_pos_z.setSingleStep(0.1)
         self.light_pos_z.valueChanged.connect(self.on_param_changed)
         
@@ -507,11 +533,29 @@ class LightPanel(QWidget):
             self.current_light = None # 无光源
             self.param_group.setEnabled(False) # 禁用参数组
     
-    def update_light_params(self):
+    def update_light_params(self, position_offset=None):
         """更新光源参数显示"""
         if self.current_light is None:
             self.param_group.setEnabled(False) # 禁用参数组
             return
+
+        if position_offset is None:
+            origin = self.scene.get_telemetry_origin_eci()
+            telemetry_light = self.scene.get_telemetry_light()
+            position_offset = (
+                origin
+                if origin is not None and self.current_light is telemetry_light
+                else None
+            )
+        self.position_offset = (
+            np.zeros(3, dtype=np.float64)
+            if position_offset is None
+            else np.asarray(position_offset, dtype=np.float64)
+        )
+        position = (
+            np.asarray(self.current_light.position, dtype=np.float64)
+            + self.position_offset
+        )
         
         self.param_group.setEnabled(True) # 确保参数组始终启用
         
@@ -538,9 +582,9 @@ class LightPanel(QWidget):
         # 基础参数
         self.enabled_check.setChecked(self.current_light.enabled)
         self.light_type.setCurrentIndex(self.light_type.findData(self.current_light.light_type))
-        self.light_pos_x.setValue(self.current_light.position[0])
-        self.light_pos_y.setValue(self.current_light.position[1])
-        self.light_pos_z.setValue(self.current_light.position[2])
+        self.light_pos_x.setValue(position[0])
+        self.light_pos_y.setValue(position[1])
+        self.light_pos_z.setValue(position[2])
         self.intensity.setValue(self.current_light.intensity)
         
         self.enabled_check.blockSignals(False)
@@ -600,11 +644,15 @@ class LightPanel(QWidget):
             return
         
         self.current_light.enabled = self.enabled_check.isChecked()
-        self.current_light.position = [
-            self.light_pos_x.value(),
-            self.light_pos_y.value(),
-            self.light_pos_z.value()
-        ]
+        position = np.array(
+            [
+                self.light_pos_x.value(),
+                self.light_pos_y.value(),
+                self.light_pos_z.value(),
+            ],
+            dtype=np.float64,
+        ) - self.position_offset
+        self.current_light.position = position.astype(np.float32)
         self.current_light.set_intensity(self.intensity.value())
         
         # 根据光源类型更新特定参数
@@ -783,6 +831,7 @@ class ModelPanel(QWidget):
         super().__init__(parent)
         self.scene = scene
         self.current_model = None
+        self.position_offset = np.zeros(3, dtype=np.float64)
         self.setup_ui()
     
     def setup_ui(self):
@@ -970,12 +1019,29 @@ class ModelPanel(QWidget):
             self.scene.deselect_model()  # 取消场景中的选择
             self.param_group.setEnabled(False)
 
-    def update_model_params(self):
+    def update_model_params(self, position_offset=None):
         """更新模型参数显示"""
         if self.current_model is None:
             self.param_group.setEnabled(False)
             self.info_label.setText("未选择模型")
             return
+
+        if position_offset is None:
+            origin = self.scene.get_telemetry_origin_eci()
+            telemetry_models = (
+                self.scene.get_telemetry_target_model(),
+                self.scene.get_telemetry_camera_model(),
+            )
+            position_offset = origin if self.current_model in telemetry_models else None
+        self.position_offset = (
+            np.zeros(3, dtype=np.float64)
+            if position_offset is None
+            else np.asarray(position_offset, dtype=np.float64)
+        )
+        position = (
+            np.asarray(self.current_model.transform.position, dtype=np.float64)
+            + self.position_offset
+        )
         
         self.param_group.setEnabled(True)
         
@@ -991,9 +1057,9 @@ class ModelPanel(QWidget):
         self.scale_z.blockSignals(True)
         
         # 更新值
-        self.pos_x.setValue(self.current_model.transform.position[0])
-        self.pos_y.setValue(self.current_model.transform.position[1])
-        self.pos_z.setValue(self.current_model.transform.position[2])
+        self.pos_x.setValue(position[0])
+        self.pos_y.setValue(position[1])
+        self.pos_z.setValue(position[2])
         
         self.rot_x.setValue(self.current_model.transform.rotation[0])
         self.rot_y.setValue(self.current_model.transform.rotation[1])
@@ -1030,10 +1096,12 @@ class ModelPanel(QWidget):
             return
         
         """模型位置改变"""
+        position = np.array(
+            [self.pos_x.value(), self.pos_y.value(), self.pos_z.value()],
+            dtype=np.float64,
+        ) - self.position_offset
         self.current_model.transform.set_position(
-            self.pos_x.value(),
-            self.pos_y.value(),
-            self.pos_z.value()
+            *position.astype(np.float32)
         )
         """模型旋转改变"""
         self.current_model.transform.set_rotation(

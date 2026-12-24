@@ -31,14 +31,21 @@ class Scene:
         self.ambient_light = np.array([0.3, 0.3, 0.3], dtype=np.float32)
         
         # 显示选项
-        self.show_grid = True
-        self.show_axes = True
-        self.show_light_indicators = True
+        self.show_grid = False
+        self.show_axes = False
+        self.show_light_indicators = False
         self.show_directional_light_plane = config.DIRECTIONAL_LIGHT_PLANE_ENABLED
         self.show_star_background = True
         self.selected_light = None
         self._telemetry_target_model = None
         self._telemetry_scene_origin = None
+        self._telemetry_chaser_eci = None
+        self._telemetry_target_eci = None
+        self._telemetry_distance = None
+        self._telemetry_light_offset = None
+        self._telemetry_light = None
+        self._star_background_base_radii = {}
+        self._star_background_radius = None
     
     # ============= 模型管理 =============
     
@@ -92,6 +99,71 @@ class Scene:
             return None
         return camera_model.transform.position.copy()
 
+    def get_telemetry_distance(self):
+        return self._telemetry_distance
+
+    def get_telemetry_origin_eci(self):
+        if self._telemetry_scene_origin is None:
+            return None
+        return self._telemetry_scene_origin.copy()
+
+    def get_telemetry_chaser_eci(self):
+        if self._telemetry_chaser_eci is None:
+            return None
+        return self._telemetry_chaser_eci.copy()
+
+    def get_telemetry_target_eci(self):
+        if self._telemetry_target_eci is None:
+            return None
+        return self._telemetry_target_eci.copy()
+
+    def get_telemetry_light(self):
+        return self._telemetry_light
+
+    def fit_star_background_to_positions(self, positions):
+        """Scale the star background so both telemetry objects stay inside it."""
+        max_distance = max(
+            float(np.linalg.norm(np.asarray(position, dtype=np.float64)))
+            for position in positions
+        )
+        required_radius = max(
+            config.STAR_BACKGROUND_MIN_RADIUS,
+            max_distance * config.STAR_BACKGROUND_RANGE_MARGIN,
+        )
+
+        has_star_background = False
+        for model in self.models:
+            if not getattr(model, "is_star_background", False) or model.vertices is None:
+                continue
+            if len(model.vertices) == 0:
+                continue
+
+            has_star_background = True
+            cache_key = (id(model), int(getattr(model, "geometry_version", 0)))
+            base_radius = self._star_background_base_radii.get(cache_key)
+            if base_radius is None or base_radius <= 0.0:
+                base_radius = float(
+                    np.linalg.norm(model.vertices, axis=1).max()
+                )
+                self._star_background_base_radii[cache_key] = base_radius
+
+            scale_factor = required_radius / base_radius
+            if scale_factor < 1e-6:
+                scale_factor = 1e-6
+            model.transform.set_scale(scale_factor, scale_factor, scale_factor)
+
+        self._star_background_radius = required_radius if has_star_background else None
+        return self._star_background_radius
+
+    def ensure_camera_far_for_star_background(self):
+        if self._star_background_radius is None:
+            return
+        camera_distance = float(np.linalg.norm(self.camera.position))
+        self.camera.far = max(
+            config.DEFAULT_CAMERA_FAR,
+            camera_distance + self._star_background_radius * 1.25,
+        )
+
     def _get_or_create_telemetry_camera_model(self):
         camera_model = self.get_telemetry_camera_model()
         if camera_model is not None:
@@ -122,24 +194,71 @@ class Scene:
         camera_model = self._get_or_create_telemetry_camera_model()
         chaser_eci = np.asarray(chaser_position, dtype=np.float64)
         target_eci = np.asarray(target_position, dtype=np.float64)
-
-        if (
+        new_reference = (
             reset_reference
             or target_model is not self._telemetry_target_model
             or self._telemetry_scene_origin is None
-        ):
+        )
+        default_light = next(
+            (
+                light
+                for light in self.light_manager.lights
+                if light.name == "默认光源"
+                and light.light_type == Light.LIGHT_TYPE_POINT
+            ),
+            None,
+        )
+        if default_light is None:
+            default_light = next(
+                (
+                    light
+                    for light in self.light_manager.lights
+                    if light.light_type == Light.LIGHT_TYPE_POINT
+                ),
+                None,
+            )
+
+        if new_reference:
+            if default_light is not None:
+                self._telemetry_light_offset = (
+                    np.asarray(default_light.position, dtype=np.float64)
+                    - np.asarray(target_model.transform.position, dtype=np.float64)
+                )
             self._telemetry_target_model = target_model
             self._telemetry_scene_origin = chaser_eci.copy()
 
         camera_scene_position = chaser_eci - self._telemetry_scene_origin
         target_scene_position = target_eci - self._telemetry_scene_origin
+        self._telemetry_chaser_eci = chaser_eci.copy()
+        self._telemetry_target_eci = target_eci.copy()
         target_model.transform.set_position(*target_scene_position)
         camera_model.transform.set_position(*camera_scene_position)
+        if default_light is not None:
+            if self._telemetry_light_offset is None:
+                self._telemetry_light_offset = np.array(
+                    [5.0, 5.0, 5.0],
+                    dtype=np.float64,
+                )
+            default_light.position = target_scene_position + self._telemetry_light_offset
+            self._telemetry_light = default_light
+        else:
+            self._telemetry_light = None
+        self._telemetry_distance = float(
+            np.linalg.norm(target_eci - chaser_eci)
+        )
+        self.fit_star_background_to_positions(
+            (camera_scene_position, target_scene_position)
+        )
         return target_model
 
     def _reset_telemetry_target_state(self):
         self._telemetry_target_model = None
         self._telemetry_scene_origin = None
+        self._telemetry_chaser_eci = None
+        self._telemetry_target_eci = None
+        self._telemetry_distance = None
+        self._telemetry_light_offset = None
+        self._telemetry_light = None
     
     def deselect_model(self):
         """取消选择"""
@@ -208,7 +327,11 @@ class Scene:
     
     # ============= 场景操作 =============
     
-    def get_all_bounds(self, include_hidden_star_background=False):
+    def get_all_bounds(
+        self,
+        include_hidden_star_background=False,
+        exclude_star_background=False,
+    ):
         """Get scene bounds, optionally retaining a hidden star background."""
         if not self.models:
             return np.array([-1, -1, -1], dtype=np.float32), np.array([1, 1, 1], dtype=np.float32)
@@ -217,6 +340,8 @@ class Scene:
         all_max = None
         
         for model in self.models:
+            if exclude_star_background and getattr(model, "is_star_background", False):
+                continue
             if model.visible and (
                 include_hidden_star_background or self.is_model_renderable(model)
             ):
@@ -236,7 +361,7 @@ class Scene:
     
     def frame_all(self):
         """框选所有对象"""
-        bounds_min, bounds_max = self.get_all_bounds()
+        bounds_min, bounds_max = self.get_all_bounds(exclude_star_background=True)
         self.camera.frame_all(bounds_min, bounds_max)
     
     def reset(self):
@@ -248,6 +373,8 @@ class Scene:
         self.selected_model = None
         self.selected_light = None
         self._reset_telemetry_target_state()
+        self._star_background_base_radii.clear()
+        self._star_background_radius = None
     
     def clear(self):
         """清空场景内容"""
@@ -256,6 +383,8 @@ class Scene:
         self.selected_model = None
         self.selected_light = None
         self._reset_telemetry_target_state()
+        self._star_background_base_radii.clear()
+        self._star_background_radius = None
 
     def load_material(self, filepath):
         """加载材质到当前选中的模型"""

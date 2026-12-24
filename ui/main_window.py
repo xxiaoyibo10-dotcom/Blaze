@@ -1,10 +1,12 @@
 """主窗口"""
+import numpy as np
+
 from PyQt5.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QMenuBar, QMenu,
     QAction, QDockWidget, QStatusBar, QToolBar, QPushButton, QLabel, QSpinBox,
     QDialog, QDialogButtonBox, QDoubleSpinBox, QCheckBox, QGroupBox
 )
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer, QEvent
 from PyQt5.QtGui import QIcon
 
 from core import Scene
@@ -202,16 +204,20 @@ class MainWindow(QMainWindow):
         self._initial_status_message = "就绪"
         self.view_mode = "god"
         self._god_camera_state = None
+        self._god_follow_midpoint = None
+        self._telemetry_home_state = None
+        self._telemetry_home_midpoint = None
         self._load_initial_scene()
         self._setup_serial_receiver()
         
         # 设置窗口属性
-        self.setWindowTitle("Blaze")
+        self.setWindowTitle(config.WINDOW_TITLE)
         self.setGeometry(100, 100, 1400, 900)
         
         # 创建中央OpenGL渲染部件
         self.gl_widget = GLWidget(self.scene)
         self.setCentralWidget(self.gl_widget)
+        self._setup_telemetry_overlay()
         
         # 创建控制面板（右侧Dock）
         self.control_panel = ControlPanel(self.scene)
@@ -223,10 +229,10 @@ class MainWindow(QMainWindow):
         self.control_panel.set_gl_widget(self.gl_widget)
         
         # 添加控制面板为Dock窗口
-        dock = QDockWidget("参数控制")
-        dock.setWidget(self.control_panel)
-        dock.setAllowedAreas(Qt.RightDockWidgetArea)
-        self.addDockWidget(Qt.RightDockWidgetArea, dock)
+        self.control_dock = QDockWidget("参数控制")
+        self.control_dock.setWidget(self.control_panel)
+        self.control_dock.setAllowedAreas(Qt.RightDockWidgetArea)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.control_dock)
         
         # 创建菜单栏
         self.create_menus()
@@ -236,6 +242,56 @@ class MainWindow(QMainWindow):
         
         # 创建状态栏
         self.statusBar().showMessage(self._initial_status_message)
+
+    def _setup_telemetry_overlay(self):
+        self.telemetry_overlay = QLabel(self.gl_widget)
+        self.telemetry_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.telemetry_overlay.setTextFormat(Qt.PlainText)
+        self.telemetry_overlay.setStyleSheet(
+            "QLabel {"
+            " background-color: rgba(15, 20, 25, 195);"
+            " color: #eaf2f8;"
+            " padding: 8px 10px;"
+            " border: 1px solid rgba(120, 150, 170, 180);"
+            " border-radius: 6px;"
+            " font-family: Consolas, 'Microsoft YaHei';"
+            " font-size: 10.5pt;"
+            "}"
+        )
+        self.telemetry_overlay.hide()
+        self.gl_widget.installEventFilter(self)
+
+    def _position_telemetry_overlay(self):
+        if not hasattr(self, "telemetry_overlay"):
+            return
+        self.telemetry_overlay.adjustSize()
+        x = 12
+        y = max(12, self.gl_widget.height() - self.telemetry_overlay.height() - 12)
+        self.telemetry_overlay.move(x, y)
+
+    def eventFilter(self, watched, event):
+        if watched is getattr(self, "gl_widget", None) and event.type() == QEvent.Resize:
+            QTimer.singleShot(0, self._position_telemetry_overlay)
+        return super().eventFilter(watched, event)
+
+    def _update_telemetry_overlay(self):
+        target_eci = self.scene.get_telemetry_target_eci()
+        chaser_eci = self.scene.get_telemetry_chaser_eci()
+        distance = self.scene.get_telemetry_distance()
+        if target_eci is None or chaser_eci is None or distance is None:
+            self.telemetry_overlay.hide()
+            return
+
+        self.telemetry_overlay.setText(
+            "目标星 ECI: "
+            f"({target_eci[0]:.3f}, {target_eci[1]:.3f}, {target_eci[2]:.3f}) m\n"
+            "追踪星 ECI: "
+            f"({chaser_eci[0]:.3f}, {chaser_eci[1]:.3f}, {chaser_eci[2]:.3f}) m\n"
+            f"两星距离: {distance:.3f} m"
+        )
+        self.telemetry_overlay.show()
+        self.telemetry_overlay.raise_()
+        self._position_telemetry_overlay()
 
     def _load_initial_scene(self):
         """Load the star catalog into the scene on startup when available."""
@@ -382,14 +438,15 @@ class MainWindow(QMainWindow):
             )
             return
 
-        self._handle_telemetry_visual_update(frame)
-        self.statusBar().showMessage(
-            f"串口遥测：已接收 {self.serial_receiver.telemetry_frame_count} 帧，"
-            f"当前时间 {frame.time:.3f} s"
-        )
+        self._handle_telemetry_visual_update(frame, is_first)
+        if self.view_mode != "camera":
+            self.statusBar().showMessage(
+                f"串口遥测：已接收 {self.serial_receiver.telemetry_frame_count} 帧，"
+                f"当前时间 {frame.time:.3f} s"
+            )
 
-    def on_panel_telemetry_received(self, frame, _is_first):
-        self._handle_telemetry_visual_update(frame)
+    def on_panel_telemetry_received(self, frame, is_first):
+        self._handle_telemetry_visual_update(frame, is_first)
 
     def on_serial_error(self, message):
         self.statusBar().showMessage(f"串口错误: {message}")
@@ -474,19 +531,23 @@ class MainWindow(QMainWindow):
         view_menu = menubar.addMenu("视图(&V)")
         
         self.show_grid_action = QAction("显示网格(&G)", self, checkable=True)
-        self.show_grid_action.setChecked(True)
+        self.show_grid_action.setChecked(False)
         self.show_grid_action.triggered.connect(self.toggle_grid)
         view_menu.addAction(self.show_grid_action)
         
         self.show_axes_action = QAction("显示坐标轴(&A)", self, checkable=True)
-        self.show_axes_action.setChecked(True)
+        self.show_axes_action.setChecked(False)
         self.show_axes_action.triggered.connect(self.toggle_axes)
         view_menu.addAction(self.show_axes_action)
         
         self.show_lights_action = QAction("显示光源(&L)", self, checkable=True)
-        self.show_lights_action.setChecked(True)
+        self.show_lights_action.setChecked(False)
         self.show_lights_action.triggered.connect(self.toggle_lights)
         view_menu.addAction(self.show_lights_action)
+
+        self.show_control_panel_action = self.control_dock.toggleViewAction()
+        self.show_control_panel_action.setText("显示参数控制")
+        view_menu.addAction(self.show_control_panel_action)
 
         serial_menu = menubar.addMenu("串口(&S)")
         self.listen_serial_action = QAction("监听串口", self, checkable=True)
@@ -531,6 +592,7 @@ class MainWindow(QMainWindow):
             "distance": camera.distance,
             "fov": camera.fov,
             "focal_length": camera.focal_length,
+            "far": camera.far,
         }
 
     def _restore_camera_state(self, state):
@@ -543,6 +605,52 @@ class MainWindow(QMainWindow):
         camera.distance = state["distance"]
         camera.fov = state["fov"]
         camera.focal_length = state["focal_length"]
+        camera.far = state["far"]
+
+    @staticmethod
+    def _clone_camera_state(state):
+        return {
+            key: value.copy() if isinstance(value, np.ndarray) else value
+            for key, value in state.items()
+        }
+
+    def _build_external_camera_state(self, camera_position, target_position):
+        camera_position = np.asarray(camera_position, dtype=np.float64)
+        target_position = np.asarray(target_position, dtype=np.float64)
+        midpoint = 0.5 * (camera_position + target_position)
+        separation = max(float(np.linalg.norm(target_position - camera_position)), 10.0)
+        offset = np.array(
+            [0.9 * separation, 0.45 * separation, 1.1 * separation],
+            dtype=np.float64,
+        )
+        position = (midpoint + offset).astype(np.float32)
+        target = midpoint.astype(np.float32)
+
+        direction = target - position
+        norm = float(np.linalg.norm(direction))
+        up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+        if norm > 1e-6 and abs(float(np.dot(direction / norm, up))) > 0.99:
+            up = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+
+        camera = self.scene.camera
+        return {
+            "position": position,
+            "target": target,
+            "up": up,
+            "rotation_x": 0.0,
+            "rotation_y": 0.0,
+            "distance": float(np.linalg.norm(target - position)),
+            "fov": camera.fov,
+            "focal_length": camera.focal_length,
+            "far": camera.far,
+        }
+
+    @staticmethod
+    def _translate_camera_state(state, delta):
+        delta = np.asarray(delta, dtype=np.float32)
+        state["position"] = (state["position"] + delta).astype(np.float32)
+        state["target"] = (state["target"] + delta).astype(np.float32)
+        state["distance"] = float(np.linalg.norm(state["target"] - state["position"]))
 
     def _apply_telemetry_camera_view(self):
         camera_model = self.scene.get_telemetry_camera_model()
@@ -557,20 +665,68 @@ class MainWindow(QMainWindow):
         )
         return True
 
-    def _handle_telemetry_visual_update(self, frame):
+    def _handle_telemetry_visual_update(self, frame, is_first):
         camera_model = self.scene.get_telemetry_camera_model()
         target_model = self.scene.get_telemetry_target_model()
         if camera_model is None or target_model is None:
             return
 
+        origin = self.scene.get_telemetry_origin_eci()
+        camera_position = camera_model.transform.position.copy()
+        target_position = target_model.transform.position.copy()
+        midpoint = 0.5 * (
+            camera_position.astype(np.float64)
+            + target_position.astype(np.float64)
+        )
+
+        if is_first or self._god_follow_midpoint is None:
+            external_state = self._build_external_camera_state(
+                camera_position,
+                target_position,
+            )
+            self._telemetry_home_state = self._clone_camera_state(external_state)
+            self._telemetry_home_midpoint = midpoint.copy()
+            self._god_follow_midpoint = midpoint
+            if self.view_mode == "god":
+                self._restore_camera_state(external_state)
+                self.control_panel.camera_panel.update_ui()
+            else:
+                self._god_camera_state = external_state
+        else:
+            delta = midpoint - self._god_follow_midpoint
+            if self.view_mode == "god":
+                camera = self.scene.camera
+                camera.transform.position = (
+                    camera.position + delta
+                ).astype(np.float32)
+                camera.target = (camera.target + delta).astype(np.float32)
+                camera.update_distance()
+                self.control_panel.camera_panel.update_ui()
+            elif self._god_camera_state is not None:
+                self._translate_camera_state(self._god_camera_state, delta)
+            self._god_follow_midpoint = midpoint
+
         if self.view_mode == "camera":
             if self._apply_telemetry_camera_view():
-                self.control_panel.camera_panel.update_ui()
+                self.scene.ensure_camera_far_for_star_background()
+                self.control_panel.camera_panel.update_ui(origin, origin)
+                self._update_telemetry_overlay()
         else:
             camera_model.visible = True
+            self.scene.ensure_camera_far_for_star_background()
+            self.telemetry_overlay.hide()
 
-        if self.control_panel.model_panel.current_model is target_model:
+        if self.control_panel.model_panel.current_model in (
+            target_model,
+            camera_model,
+        ):
             self.control_panel.model_panel.update_model_params()
+        telemetry_light = self.scene.get_telemetry_light()
+        if (
+            telemetry_light is not None
+            and self.control_panel.light_panel.current_light is telemetry_light
+        ):
+            self.control_panel.light_panel.update_light_params()
         self.gl_widget.update()
 
     def set_view_mode(self, mode):
@@ -587,7 +743,10 @@ class MainWindow(QMainWindow):
             self.view_mode = "camera"
             self.gl_widget.camera_controls_enabled = False
             if self._apply_telemetry_camera_view():
-                self.control_panel.camera_panel.update_ui()
+                origin = self.scene.get_telemetry_origin_eci()
+                self.control_panel.camera_panel.update_ui(origin, origin)
+                self.scene.ensure_camera_far_for_star_background()
+                self._update_telemetry_overlay()
                 self.statusBar().showMessage("已切换到相机视角")
             else:
                 self.statusBar().showMessage("已切换到相机视角，等待遥测数据")
@@ -600,6 +759,8 @@ class MainWindow(QMainWindow):
             if self._god_camera_state is not None:
                 self._restore_camera_state(self._god_camera_state)
                 self._god_camera_state = None
+            self.scene.ensure_camera_far_for_star_background()
+            self.telemetry_overlay.hide()
             self.control_panel.update_panels()
             self.statusBar().showMessage("已切换到上帝视角")
 
@@ -650,8 +811,38 @@ class MainWindow(QMainWindow):
 
     def reset_view(self):
         """重置视图"""
-        self.scene.camera.reset()
-        self.control_panel.update_panels()
+        home_state = None
+        current_midpoint = self._god_follow_midpoint
+        if self._telemetry_home_state is not None and current_midpoint is not None:
+            home_state = self._clone_camera_state(self._telemetry_home_state)
+            delta = (
+                current_midpoint.astype(np.float64)
+                - self._telemetry_home_midpoint.astype(np.float64)
+            ).astype(np.float32)
+            home_state["position"] = (home_state["position"] + delta).astype(np.float32)
+            home_state["target"] = (home_state["target"] + delta).astype(np.float32)
+            home_state["distance"] = float(
+                np.linalg.norm(home_state["target"] - home_state["position"])
+            )
+
+        if home_state is None:
+            self.scene.camera.reset()
+            self._god_camera_state = None
+            self.control_panel.update_panels()
+        elif self.view_mode == "god":
+            self._restore_camera_state(home_state)
+            self._god_camera_state = None
+            self.scene.ensure_camera_far_for_star_background()
+            self.control_panel.update_panels()
+        else:
+            self._god_camera_state = home_state
+            self._apply_telemetry_camera_view()
+            origin = self.scene.get_telemetry_origin_eci()
+            self.control_panel.camera_panel.update_ui(origin, origin)
+            self.scene.ensure_camera_far_for_star_background()
+            self._update_telemetry_overlay()
+
+        self.gl_widget.update()
         self.statusBar().showMessage("视图已重置")
     
     def frame_all(self):
@@ -688,14 +879,18 @@ class MainWindow(QMainWindow):
         """模型参数改变"""
         if self.view_mode == "camera":
             if self._apply_telemetry_camera_view():
-                self.control_panel.camera_panel.update_ui()
+                origin = self.scene.get_telemetry_origin_eci()
+                self.control_panel.camera_panel.update_ui(origin, origin)
+                self.scene.ensure_camera_far_for_star_background()
+                self._update_telemetry_overlay()
             else:
                 self.statusBar().showMessage("相机视角等待遥测数据")
 
         target_model = self.scene.get_telemetry_target_model()
-        if (
-            target_model is not None
-            and self.control_panel.model_panel.current_model is target_model
+        camera_model = self.scene.get_telemetry_camera_model()
+        if self.control_panel.model_panel.current_model in (
+            target_model,
+            camera_model,
         ):
             self.control_panel.model_panel.update_model_params()
         self.gl_widget.update()
