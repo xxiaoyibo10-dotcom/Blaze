@@ -4,6 +4,7 @@ import config
 from core.camera import Camera
 from core.light import Light, LightManager
 from core.model import Model
+from utils.math_utils import quaternion_to_euler_zyx
 
 
 class Scene:
@@ -37,6 +38,8 @@ class Scene:
         self.show_directional_light_plane = config.DIRECTIONAL_LIGHT_PLANE_ENABLED
         self.show_star_background = True
         self.selected_light = None
+        self.telemetry_camera_view_active = False
+        self.model_fill_strength = config.MODEL_FILL_STRENGTH
         self._telemetry_target_model = None
         self._telemetry_scene_origin = None
         self._telemetry_chaser_eci = None
@@ -156,12 +159,38 @@ class Scene:
         return self._star_background_radius
 
     def ensure_camera_far_for_star_background(self):
+        if self.telemetry_camera_view_active:
+            self.configure_telemetry_camera_clipping()
+            return
         if self._star_background_radius is None:
             return
         camera_distance = float(np.linalg.norm(self.camera.position))
         self.camera.far = max(
             config.DEFAULT_CAMERA_FAR,
             camera_distance + self._star_background_radius * 1.25,
+        )
+
+    def configure_telemetry_camera_clipping(self):
+        """Use a compact clip range to maximize close-view depth precision."""
+        target_model = self.get_telemetry_target_model()
+        if target_model is None or target_model.vertices is None:
+            return
+
+        bounds_min, bounds_max = target_model.get_world_bounding_box()
+        model_radius = 0.5 * float(np.linalg.norm(bounds_max - bounds_min))
+        distance = float(
+            np.linalg.norm(
+                self.camera.position - target_model.transform.position
+            )
+        )
+        # A close-range camera can sit inside the solar-array envelope even
+        # while its target origin is several metres away.  Keep the near plane
+        # tiny so local geometry is not sliced open; the explicit 24-bit FBO
+        # depth buffer provides the precision instead.
+        self.camera.near = float(np.clip(distance * 0.002, 0.01, 0.05))
+        self.camera.far = max(
+            self.camera.near + 10.0,
+            distance + model_radius * 1.25 + 5.0,
         )
 
     def _get_or_create_telemetry_camera_model(self):
@@ -226,6 +255,22 @@ class Scene:
                 )
             self._telemetry_target_model = target_model
             self._telemetry_scene_origin = chaser_eci.copy()
+            target_model.transform.set_rotation(
+                *quaternion_to_euler_zyx(*config.TARGET_FIXED_QUATERNION)
+            )
+        else:
+            camera_scene_position = chaser_eci - self._telemetry_scene_origin
+            target_scene_position = target_eci - self._telemetry_scene_origin
+            coordinate_limit = max(
+                float(np.max(np.abs(camera_scene_position))),
+                float(np.max(np.abs(target_scene_position))),
+            )
+            if coordinate_limit > config.TELEMETRY_SCENE_REBASE_LIMIT:
+                # Rebase periodically during long simulations.  Keeping the
+                # track and target near the scene origin preserves float32
+                # vertex/transform precision without changing their ECI
+                # values or relative geometry.
+                self._telemetry_scene_origin = chaser_eci.copy()
 
         camera_scene_position = chaser_eci - self._telemetry_scene_origin
         target_scene_position = target_eci - self._telemetry_scene_origin

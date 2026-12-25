@@ -4,7 +4,11 @@ import ctypes
 import numpy as np
 from PyQt5.QtWidgets import QOpenGLWidget
 from PyQt5.QtCore import Qt, QTimer, QPoint
-from PyQt5.QtGui import QSurfaceFormat, QMouseEvent, QWheelEvent
+from PyQt5.QtGui import (
+    QSurfaceFormat,
+    QMouseEvent,
+    QWheelEvent,
+)
 from OpenGL.GL import *
 from OpenGL.GLU import *
 
@@ -27,8 +31,9 @@ class GLWidget(QOpenGLWidget):
         fmt.setProfile(QSurfaceFormat.CoreProfile)
         fmt.setDepthBufferSize(24)
         fmt.setStencilBufferSize(8)
-        if config.ENABLE_MSAA:
-            fmt.setSamples(4)
+        # Render multisampling is handled by an explicit FBO below so depth
+        # and sample storage do not depend on QOpenGLWidget driver defaults.
+        fmt.setSamples(0)
         self.setFormat(fmt)
         
         # 鼠标交互
@@ -55,12 +60,18 @@ class GLWidget(QOpenGLWidget):
         self.shader_program = None
         self.light_shader_program = None
         self.point_shader_program = None
+        self._model_cache = {}
         self._point_model_cache = {}
+        self._render_fbo = None
+        self._gl_ready = False
+        self._fbo_rebuild_pending = False
     
     def initializeGL(self):
         """初始化OpenGL"""
         glClearColor(*config.VIEWPORT_CLEAR_COLOR)
         glEnable(GL_DEPTH_TEST)
+        glDepthFunc(GL_LESS)
+        glDepthMask(GL_TRUE)
         glEnable(GL_MULTISAMPLE)
         glEnable(GL_BLEND)
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
@@ -73,6 +84,7 @@ class GLWidget(QOpenGLWidget):
         self._prepare_grid()
         self._prepare_axes()
         self._prepare_light_indicator()
+        self._gl_ready = True
     
     def _compile_shaders(self):
         """编译着色器程序"""
@@ -131,6 +143,7 @@ class GLWidget(QOpenGLWidget):
         uniform vec3 materialDiffuse;
         uniform vec3 materialSpecular;
         uniform float shininess;
+        uniform float modelFillStrength;
 
         out vec4 FragColor;
 
@@ -198,6 +211,9 @@ class GLWidget(QOpenGLWidget):
         void main()
         {
             vec3 norm = normalize(fs_in.Normal);
+            if (!gl_FrontFacing) {
+                norm = -norm;
+            }
             vec3 viewDir = normalize(viewPos - fs_in.FragPos);
             
             vec3 result = vec3(0.0);
@@ -211,7 +227,13 @@ class GLWidget(QOpenGLWidget):
                 else if(lights[i].type == 2)
                     result += calcSpotLight(lights[i], norm, viewDir);
             }
-            
+
+            // A restrained viewer-side fill keeps dark/backlit CAD materials
+            // readable in both god and telemetry-camera views.
+            vec3 fillBase = materialDiffuse * 0.7 + vec3(0.16);
+            float fillWrap = 0.5 + 0.5 * max(dot(norm, viewDir), 0.0);
+            result += fillBase * modelFillStrength * fillWrap;
+
             // 如果没有启用光源，直接使用材质漫反射颜色
             if(numLights == 0) {
                 result = materialDiffuse;
@@ -441,13 +463,177 @@ class GLWidget(QOpenGLWidget):
         
         self.light_indicator_index_count = len(indices)
     
+    def _framebuffer_size(self):
+        ratio = self.devicePixelRatioF()
+        return (
+            max(1, int(round(self.width() * ratio))),
+            max(1, int(round(self.height() * ratio))),
+        )
+
+    def _create_render_fbo(self):
+        width, height = self._framebuffer_size()
+        requested_samples = config.MSAA_SAMPLES if config.ENABLE_MSAA else 0
+        if requested_samples:
+            requested_samples = min(
+                requested_samples,
+                max(0, int(glGetIntegerv(GL_MAX_SAMPLES))),
+            )
+
+        def allocate(samples):
+            framebuffer = glGenFramebuffers(1)
+            color_buffer = glGenRenderbuffers(1)
+            depth_buffer = glGenRenderbuffers(1)
+            glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
+
+            glBindRenderbuffer(GL_RENDERBUFFER, color_buffer)
+            if samples > 1:
+                glRenderbufferStorageMultisample(
+                    GL_RENDERBUFFER,
+                    samples,
+                    GL_RGBA8,
+                    width,
+                    height,
+                )
+            else:
+                glRenderbufferStorage(
+                    GL_RENDERBUFFER,
+                    GL_RGBA8,
+                    width,
+                    height,
+                )
+            glFramebufferRenderbuffer(
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_RENDERBUFFER,
+                color_buffer,
+            )
+
+            glBindRenderbuffer(GL_RENDERBUFFER, depth_buffer)
+            if samples > 1:
+                glRenderbufferStorageMultisample(
+                    GL_RENDERBUFFER,
+                    samples,
+                    GL_DEPTH_COMPONENT24,
+                    width,
+                    height,
+                )
+            else:
+                glRenderbufferStorage(
+                    GL_RENDERBUFFER,
+                    GL_DEPTH_COMPONENT24,
+                    width,
+                    height,
+                )
+            glFramebufferRenderbuffer(
+                GL_FRAMEBUFFER,
+                GL_DEPTH_ATTACHMENT,
+                GL_RENDERBUFFER,
+                depth_buffer,
+            )
+
+            status = glCheckFramebufferStatus(GL_FRAMEBUFFER)
+            if status != GL_FRAMEBUFFER_COMPLETE:
+                glDeleteRenderbuffers(1, [color_buffer])
+                glDeleteRenderbuffers(1, [depth_buffer])
+                glDeleteFramebuffers(1, [framebuffer])
+                return None
+            return {
+                "fbo": framebuffer,
+                "color": color_buffer,
+                "depth": depth_buffer,
+                "width": width,
+                "height": height,
+                "samples": samples,
+            }
+
+        render_fbo = allocate(requested_samples)
+        if render_fbo is None and requested_samples:
+            render_fbo = allocate(0)
+        if render_fbo is None:
+            print("离屏渲染缓冲区创建失败，回退到默认帧缓冲区")
+            self._render_fbo = None
+            return None
+
+        if self._render_fbo is not None:
+            self._delete_render_fbo(self._render_fbo)
+        self._render_fbo = render_fbo
+        return render_fbo
+
+    @staticmethod
+    def _delete_render_fbo(render_fbo):
+        glDeleteRenderbuffers(1, [render_fbo["color"]])
+        glDeleteRenderbuffers(1, [render_fbo["depth"]])
+        glDeleteFramebuffers(1, [render_fbo["fbo"]])
+
+    def _rebuild_render_fbo(self):
+        self._fbo_rebuild_pending = False
+        context = self.context()
+        if not self._gl_ready or context is None or not context.isValid():
+            return
+        self.makeCurrent()
+        try:
+            self._create_render_fbo()
+            glBindFramebuffer(
+                GL_FRAMEBUFFER,
+                self.defaultFramebufferObject(),
+            )
+        finally:
+            self.doneCurrent()
+        self.update()
+
+    def _schedule_render_fbo_rebuild(self):
+        if self._fbo_rebuild_pending:
+            return
+        self._fbo_rebuild_pending = True
+        QTimer.singleShot(0, self._rebuild_render_fbo)
+
     def paintGL(self):
+        """Render into a depth-backed FBO, then resolve to the widget."""
+        default_fbo = self.defaultFramebufferObject()
+        width, height = self._framebuffer_size()
+        render_fbo = self._render_fbo
+        if (
+            render_fbo is None
+            or render_fbo["width"] != width
+            or render_fbo["height"] != height
+        ):
+            self._schedule_render_fbo_rebuild()
+            glBindFramebuffer(GL_FRAMEBUFFER, default_fbo)
+            glViewport(0, 0, width, height)
+            self._paint_scene(width, height)
+            return
+
+        width = render_fbo["width"]
+        height = render_fbo["height"]
+        glBindFramebuffer(GL_FRAMEBUFFER, render_fbo["fbo"])
+        glViewport(0, 0, width, height)
+        self._paint_scene(width, height)
+
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, render_fbo["fbo"])
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, default_fbo)
+        glBlitFramebuffer(
+            0,
+            0,
+            width,
+            height,
+            0,
+            0,
+            width,
+            height,
+            GL_COLOR_BUFFER_BIT,
+            GL_NEAREST,
+        )
+        glBindFramebuffer(GL_FRAMEBUFFER, default_fbo)
+
+    def _paint_scene(self, w, h):
         """绘制场景"""
+        glEnable(GL_DEPTH_TEST)
+        glDepthFunc(GL_LESS)
+        glDepthMask(GL_TRUE)
         glClearColor(*self.scene.background_color)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         
         # 获取投影矩阵
-        w, h = self.width(), self.height()
         aspect_ratio = w / h if h > 0 else 1.0
         self.scene.camera.aspect_ratio = aspect_ratio
         
@@ -565,46 +751,123 @@ class GLWidget(QOpenGLWidget):
             self._draw_point_model(model, view_matrix, proj_matrix)
             return
         
-        # 创建VAO/VBO（简化实现）
-        vao = glGenVertexArrays(1)
-        glBindVertexArray(vao)
-        
-        # 顶点
-        vbo_vertices = glGenBuffers(1)
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_vertices)
-        glBufferData(GL_ARRAY_BUFFER, model.vertices.nbytes, model.vertices, GL_STATIC_DRAW)
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 12, ctypes.c_void_p(0))
-        glEnableVertexAttribArray(0)
-        
-        # 法向量
-        vbo_normals = glGenBuffers(1)
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_normals)
-        if model.normals is not None:
-            glBufferData(GL_ARRAY_BUFFER, model.normals.nbytes, model.normals, GL_STATIC_DRAW)
-        else:
-            # 使用默认法向量（0,0,1）
-            default_normals = np.tile([0.0, 0.0, 1.0], (len(model.vertices), 1)).astype(np.float32)
-            glBufferData(GL_ARRAY_BUFFER, default_normals.nbytes, default_normals, GL_STATIC_DRAW)
-        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 12, ctypes.c_void_p(0))
-        glEnableVertexAttribArray(1)
-        
-        # 颜色
-        vbo_colors = glGenBuffers(1)
-        glBindBuffer(GL_ARRAY_BUFFER, vbo_colors)
-        if model.colors is not None:
-            glBufferData(GL_ARRAY_BUFFER, model.colors.nbytes, model.colors, GL_STATIC_DRAW)
-        else:
-            # 使用材质颜色作为默认顶点颜色
-            default_colors = np.tile(model.material_color, (len(model.vertices), 1)).astype(np.float32)
-            glBufferData(GL_ARRAY_BUFFER, default_colors.nbytes, default_colors, GL_STATIC_DRAW)
-        glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 12, ctypes.c_void_p(0))
-        glEnableVertexAttribArray(2)
-        
-        # 索引
-        vbo_indices = glGenBuffers(1)
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vbo_indices)
-        if model.indices is not None:
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, model.indices.nbytes, model.indices, GL_STATIC_DRAW)
+        normals = model.normals
+        if (
+            normals is None
+            or normals.shape != model.vertices.shape
+        ):
+            normals = np.tile(
+                [0.0, 0.0, 1.0],
+                (len(model.vertices), 1),
+            ).astype(np.float32)
+
+        colors = model.colors
+        if colors is None or colors.shape != model.vertices.shape:
+            colors = np.tile(
+                model.material_color,
+                (len(model.vertices), 1),
+            ).astype(np.float32)
+
+        cache_signature = (
+            getattr(model, "geometry_version", 0),
+            model.vertices.shape,
+            str(model.vertices.dtype),
+            normals.shape,
+            str(normals.dtype),
+            colors.shape,
+            str(colors.dtype),
+            None if model.colors is not None else tuple(
+                float(value) for value in model.material_color
+            ),
+            None if model.indices is None else (
+                model.indices.shape,
+                str(model.indices.dtype),
+            ),
+        )
+        cache = self._model_cache.get(id(model))
+        if cache is not None and cache.get("model") is not model:
+            cache = None
+
+        if cache is None or cache["signature"] != cache_signature:
+            if cache is not None:
+                glDeleteBuffers(1, [cache["vbo_vertices"]])
+                glDeleteBuffers(1, [cache["vbo_normals"]])
+                glDeleteBuffers(1, [cache["vbo_colors"]])
+                if cache["vbo_indices"] is not None:
+                    glDeleteBuffers(1, [cache["vbo_indices"]])
+                glDeleteVertexArrays(1, [cache["vao"]])
+
+            vao = glGenVertexArrays(1)
+            glBindVertexArray(vao)
+
+            vbo_vertices = glGenBuffers(1)
+            glBindBuffer(GL_ARRAY_BUFFER, vbo_vertices)
+            glBufferData(
+                GL_ARRAY_BUFFER,
+                model.vertices.nbytes,
+                model.vertices,
+                GL_STATIC_DRAW,
+            )
+            glVertexAttribPointer(
+                0, 3, GL_FLOAT, GL_FALSE, 12, ctypes.c_void_p(0)
+            )
+            glEnableVertexAttribArray(0)
+
+            vbo_normals = glGenBuffers(1)
+            glBindBuffer(GL_ARRAY_BUFFER, vbo_normals)
+            glBufferData(
+                GL_ARRAY_BUFFER,
+                normals.nbytes,
+                normals,
+                GL_STATIC_DRAW,
+            )
+            glVertexAttribPointer(
+                1, 3, GL_FLOAT, GL_FALSE, 12, ctypes.c_void_p(0)
+            )
+            glEnableVertexAttribArray(1)
+
+            vbo_colors = glGenBuffers(1)
+            glBindBuffer(GL_ARRAY_BUFFER, vbo_colors)
+            glBufferData(
+                GL_ARRAY_BUFFER,
+                colors.nbytes,
+                colors,
+                GL_STATIC_DRAW,
+            )
+            glVertexAttribPointer(
+                2, 3, GL_FLOAT, GL_FALSE, 12, ctypes.c_void_p(0)
+            )
+            glEnableVertexAttribArray(2)
+
+            vbo_indices = None
+            if model.indices is not None:
+                vbo_indices = glGenBuffers(1)
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vbo_indices)
+                glBufferData(
+                    GL_ELEMENT_ARRAY_BUFFER,
+                    model.indices.nbytes,
+                    model.indices,
+                    GL_STATIC_DRAW,
+                )
+
+            cache = {
+                "model": model,
+                "signature": cache_signature,
+                "vao": vao,
+                "vbo_vertices": vbo_vertices,
+                "vbo_normals": vbo_normals,
+                "vbo_colors": vbo_colors,
+                "vbo_indices": vbo_indices,
+                "vertex_count": len(model.vertices),
+                "index_count": (
+                    len(model.indices)
+                    if model.indices is not None
+                    else 0
+                ),
+            }
+            self._model_cache[id(model)] = cache
+
+        glBindVertexArray(cache["vao"])
         
         glUseProgram(self.shader_program)
         
@@ -659,24 +922,30 @@ class GLWidget(QOpenGLWidget):
         glUniform3fv(material_diffuse_loc, 1, model.diffuse)
         glUniform3fv(material_specular_loc, 1, model.specular)
         glUniform1f(shininess_loc, model.shininess)
+        fill_strength_loc = glGetUniformLocation(
+            self.shader_program,
+            "modelFillStrength",
+        )
+        glUniform1f(
+            fill_strength_loc,
+            float(getattr(self.scene, "model_fill_strength", 0.0)),
+        )
         
         # 绘制
         if model.wireframe:
             glPolygonMode(GL_FRONT_AND_BACK, GL_LINE)
         
         if model.indices is not None:
-            glDrawElements(GL_TRIANGLES, len(model.indices), GL_UNSIGNED_INT, None)
+            glDrawElements(
+                GL_TRIANGLES,
+                cache["index_count"],
+                GL_UNSIGNED_INT,
+                None,
+            )
         else:
-            glDrawArrays(GL_TRIANGLES, 0, len(model.vertices))
+            glDrawArrays(GL_TRIANGLES, 0, cache["vertex_count"])
         
         glPolygonMode(GL_FRONT_AND_BACK, GL_FILL)
-        
-        # 清理
-        glDeleteBuffers(1, [vbo_vertices])
-        glDeleteBuffers(1, [vbo_normals])
-        glDeleteBuffers(1, [vbo_colors])
-        glDeleteBuffers(1, [vbo_indices])
-        glDeleteVertexArrays(1, [vao])
 
     def _draw_point_model(self, model, view_matrix, proj_matrix):
         """Draw point-cloud models such as the imported star catalog."""
@@ -854,6 +1123,7 @@ class GLWidget(QOpenGLWidget):
     def resizeGL(self, w, h):
         """窗口大小改变"""
         glViewport(0, 0, w, h)
+        self._schedule_render_fbo_rebuild()
     
     def mousePressEvent(self, event: QMouseEvent):
         """鼠标按下"""

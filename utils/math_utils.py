@@ -87,6 +87,32 @@ def normalize_vector(v):
     return v / norm
 
 
+def quaternion_to_euler_zyx(q0, q1, q2, q3):
+    """Convert a scalar-first quaternion to Transform's XYZ Euler angles."""
+    norm = math.sqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3)
+    if norm <= 1e-12:
+        raise ValueError("Quaternion must have non-zero norm.")
+
+    w, x, y, z = q0 / norm, q1 / norm, q2 / norm, q3 / norm
+    rotation = np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)],
+            [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)],
+            [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+    pitch = math.asin(float(np.clip(-rotation[2, 0], -1.0, 1.0)))
+    roll = math.atan2(rotation[2, 1], rotation[2, 2])
+    yaw = math.atan2(rotation[1, 0], rotation[0, 0])
+    return (
+        math.degrees(roll),
+        math.degrees(pitch),
+        math.degrees(yaw),
+    )
+
+
 def cross_product(a, b):
     """叉积"""
     return np.cross(a, b)

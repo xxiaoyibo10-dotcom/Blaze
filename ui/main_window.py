@@ -592,6 +592,7 @@ class MainWindow(QMainWindow):
             "distance": camera.distance,
             "fov": camera.fov,
             "focal_length": camera.focal_length,
+            "near": camera.near,
             "far": camera.far,
         }
 
@@ -605,6 +606,7 @@ class MainWindow(QMainWindow):
         camera.distance = state["distance"]
         camera.fov = state["fov"]
         camera.focal_length = state["focal_length"]
+        camera.near = state.get("near", config.DEFAULT_CAMERA_NEAR)
         camera.far = state["far"]
 
     @staticmethod
@@ -642,6 +644,7 @@ class MainWindow(QMainWindow):
             "distance": float(np.linalg.norm(target - position)),
             "fov": camera.fov,
             "focal_length": camera.focal_length,
+            "near": camera.near,
             "far": camera.far,
         }
 
@@ -656,9 +659,11 @@ class MainWindow(QMainWindow):
         camera_model = self.scene.get_telemetry_camera_model()
         target_model = self.scene.get_telemetry_target_model()
         if camera_model is None or target_model is None:
+            self.scene.telemetry_camera_view_active = False
             return False
 
         camera_model.visible = False
+        self.scene.telemetry_camera_view_active = True
         self.scene.camera.look_from(
             camera_model.transform.position,
             target_model.transform.position,
@@ -752,6 +757,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("已切换到相机视角，等待遥测数据")
         else:
             self.view_mode = "god"
+            self.scene.telemetry_camera_view_active = False
             self.gl_widget.camera_controls_enabled = True
             camera_model = self.scene.get_telemetry_camera_model()
             if camera_model is not None:

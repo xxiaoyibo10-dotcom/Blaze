@@ -7,9 +7,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PyQt5.QtWidgets import QApplication
+import config
 from core.camera import Camera
 from core.scene import Scene
 from ui.control_panel import CameraPanel, LightPanel, ModelPanel, SerialPanel
+from utils.math_utils import quaternion_to_euler_zyx
 from utils.serial_star_receiver import (
     SerialStarReceiver,
     TELEMETRY_FOOTER,
@@ -159,6 +161,12 @@ class SerialTelemetryReceiverTests(unittest.TestCase):
         camera_position = scene.get_telemetry_camera_position()
         np.testing.assert_allclose(camera_position, [0.0, 0.0, 0.0])
         np.testing.assert_allclose(target_model.transform.position, [10.0, 20.0, 5.0])
+        expected_rotation = quaternion_to_euler_zyx(*config.TARGET_FIXED_QUATERNION)
+        np.testing.assert_allclose(
+            target_model.transform.rotation,
+            expected_rotation,
+            atol=1e-5,
+        )
         default_light = scene.light_manager.lights[0]
         np.testing.assert_allclose(default_light.position, [15.0, 25.0, 10.0])
 
@@ -169,6 +177,11 @@ class SerialTelemetryReceiverTests(unittest.TestCase):
         camera_position = scene.get_telemetry_camera_position()
         np.testing.assert_allclose(camera_position, [2.0, 5.0, 1.0])
         np.testing.assert_allclose(target_model.transform.position, [15.0, 26.0, 7.0])
+        np.testing.assert_allclose(
+            target_model.transform.rotation,
+            expected_rotation,
+            atol=1e-5,
+        )
         np.testing.assert_allclose(default_light.position, [20.0, 31.0, 12.0])
         np.testing.assert_allclose(
             default_light.position - target_model.transform.position,
@@ -276,7 +289,6 @@ class SerialTelemetryReceiverTests(unittest.TestCase):
             places=4,
         )
         light_panel.close()
-
 
 if __name__ == "__main__":
     unittest.main()

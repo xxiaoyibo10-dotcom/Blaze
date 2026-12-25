@@ -33,12 +33,16 @@ class ModelLoader:
                         vertices.append([float(parts[1]), float(parts[2]), float(parts[3])])
                     elif parts[0] == 'f':
                         # 面
-                        for i in range(1, len(parts) - 1):
-                            v1 = int(parts[1].split('/')[0]) - 1
-                            v2 = int(parts[i].split('/')[0]) - 1
-                            v3 = int(parts[i + 1].split('/')[0]) - 1
-                            
-                            indices.extend([v1, v2, v3])
+                        face_indices = [
+                            int(part.split('/')[0]) - 1
+                            for part in parts[1:]
+                        ]
+                        if len(face_indices) >= 3:
+                            v1 = face_indices[0]
+                            for i in range(1, len(face_indices) - 1):
+                                v2 = face_indices[i]
+                                v3 = face_indices[i + 1]
+                                indices.extend([v1, v2, v3])
                     elif parts[0] == 'mtllib':
                         # 材质库文件
                         mtl_file = parts[1]
