@@ -13,6 +13,8 @@ env/
 # Generated render output and logs
 exports/
 release/
+picture/*
+!/picture/.gitkeep
 *.log
 
 # Local model and star-catalog data (not published)

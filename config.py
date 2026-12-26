@@ -4,7 +4,7 @@ import os
 # 窗口配置
 WINDOW_WIDTH = 1400
 WINDOW_HEIGHT = 900
-APP_VERSION = "2.1.3"
+APP_VERSION = "2.1.4"
 WINDOW_TITLE = f"Blaze {APP_VERSION}"
 
 # OpenGL 配置
@@ -23,6 +23,9 @@ GRID_COLOR = (0.3, 0.3, 0.3)
 
 # 相机默认配置
 DEFAULT_CAMERA_FOV = 45.0
+DEFAULT_CAMERA_FOCAL_LENGTH = 12.8
+DEFAULT_CAMERA_PIXEL_SIZE = (4.5, 4.5)
+DEFAULT_CAMERA_RESOLUTION = (2048, 2048)
 DEFAULT_CAMERA_NEAR = 0.1
 DEFAULT_CAMERA_FAR = 1000.0
 DEFAULT_CAMERA_DISTANCE = 10.0
@@ -63,6 +66,8 @@ TARGET_FIXED_QUATERNION = (
 )
 STAR_BACKGROUND_MIN_RADIUS = 200.0
 STAR_BACKGROUND_RANGE_MARGIN = 1.5
+STAR_MAGNITUDE_MIN = -1.6
+STAR_MAGNITUDE_MAX = 6.0
 
 # Star-catalog appearance.  Temperature colours are used as a visually
 # plausible fallback when the source catalogue has no spectral/colour-index
@@ -81,6 +86,8 @@ DIRECTIONAL_LIGHT_PLANE_MAX_SIZE = 20.0 / 3.0
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 ASSETS_PATH = os.path.join(PROJECT_ROOT, 'assets')
 EXPORT_PATH = os.path.join(PROJECT_ROOT, 'exports')
+PICTURE_PATH = os.path.join(PROJECT_ROOT, 'picture')
 
 # 确保导出目录存在
 os.makedirs(EXPORT_PATH, exist_ok=True)
+os.makedirs(PICTURE_PATH, exist_ok=True)

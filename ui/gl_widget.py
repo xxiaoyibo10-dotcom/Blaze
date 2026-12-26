@@ -5,6 +5,7 @@ import numpy as np
 from PyQt5.QtWidgets import QOpenGLWidget
 from PyQt5.QtCore import Qt, QTimer, QPoint
 from PyQt5.QtGui import (
+    QImage,
     QSurfaceFormat,
     QMouseEvent,
     QWheelEvent,
@@ -681,6 +682,84 @@ class GLWidget(QOpenGLWidget):
             for light in self.scene.light_manager.lights:
                 if light.visible:
                     self._draw_light_indicator(light, view_matrix, proj_matrix)
+
+    def capture_frame(self, width, height):
+        """Render the current scene once at an explicit image resolution."""
+        width = max(1, int(width))
+        height = max(1, int(height))
+        if not self._gl_ready:
+            return QImage()
+
+        self.makeCurrent()
+        default_fbo = self.defaultFramebufferObject()
+        framebuffer = color_buffer = depth_buffer = None
+        try:
+            framebuffer = glGenFramebuffers(1)
+            color_buffer = glGenRenderbuffers(1)
+            depth_buffer = glGenRenderbuffers(1)
+            glBindFramebuffer(GL_FRAMEBUFFER, framebuffer)
+
+            glBindRenderbuffer(GL_RENDERBUFFER, color_buffer)
+            glRenderbufferStorage(
+                GL_RENDERBUFFER,
+                GL_RGBA8,
+                width,
+                height,
+            )
+            glFramebufferRenderbuffer(
+                GL_FRAMEBUFFER,
+                GL_COLOR_ATTACHMENT0,
+                GL_RENDERBUFFER,
+                color_buffer,
+            )
+
+            glBindRenderbuffer(GL_RENDERBUFFER, depth_buffer)
+            glRenderbufferStorage(
+                GL_RENDERBUFFER,
+                GL_DEPTH_COMPONENT24,
+                width,
+                height,
+            )
+            glFramebufferRenderbuffer(
+                GL_FRAMEBUFFER,
+                GL_DEPTH_ATTACHMENT,
+                GL_RENDERBUFFER,
+                depth_buffer,
+            )
+            if glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE:
+                raise RuntimeError("相机帧缓冲区不完整")
+
+            glViewport(0, 0, width, height)
+            self._paint_scene(width, height)
+            glReadBuffer(GL_COLOR_ATTACHMENT0)
+            pixels = glReadPixels(
+                0,
+                0,
+                width,
+                height,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+            )
+            image_data = np.frombuffer(
+                pixels,
+                dtype=np.uint8,
+            ).reshape(height, width, 4)[::-1].copy()
+            return QImage(
+                image_data.data,
+                width,
+                height,
+                width * 4,
+                QImage.Format_RGBA8888,
+            ).copy()
+        finally:
+            if color_buffer is not None:
+                glDeleteRenderbuffers(1, [color_buffer])
+            if depth_buffer is not None:
+                glDeleteRenderbuffers(1, [depth_buffer])
+            if framebuffer is not None:
+                glDeleteFramebuffers(1, [framebuffer])
+            glBindFramebuffer(GL_FRAMEBUFFER, default_fbo)
+            self.doneCurrent()
 
     def _star_background_projection(self, aspect_ratio):
         """Use a dedicated depth range so distant stars remain visible."""

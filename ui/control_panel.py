@@ -150,18 +150,42 @@ class CameraPanel(QWidget):
         focal_layout.addWidget(QLabel("焦距 (mm):"))
         focal_layout.addWidget(self.focal_length)
         param_layout.addLayout(focal_layout)
-        
-        # 距离
-        distance_layout = QHBoxLayout()
-        self.distance = QDoubleSpinBox()
-        self.distance.setRange(0.1, config.SCENE_POSITION_LIMIT)
-        self.distance.setValue(self.camera.distance)
-        self.distance.setSingleStep(0.1)
-        self.distance.valueChanged.connect(self.on_distance_changed)
-        
-        distance_layout.addWidget(QLabel("距离:"))
-        distance_layout.addWidget(self.distance)
-        param_layout.addLayout(distance_layout)
+
+        pixel_layout = QHBoxLayout()
+        self.pixel_size_x = QDoubleSpinBox()
+        self.pixel_size_x.setDecimals(3)
+        self.pixel_size_x.setRange(0.001, 1000.0)
+        self.pixel_size_x.setValue(self.camera.pixel_size_x)
+        self.pixel_size_x.setSingleStep(0.1)
+        self.pixel_size_x.setSuffix(" μm")
+        self.pixel_size_x.valueChanged.connect(self.on_pixel_size_changed)
+        self.pixel_size_y = QDoubleSpinBox()
+        self.pixel_size_y.setDecimals(3)
+        self.pixel_size_y.setRange(0.001, 1000.0)
+        self.pixel_size_y.setValue(self.camera.pixel_size_y)
+        self.pixel_size_y.setSingleStep(0.1)
+        self.pixel_size_y.setSuffix(" μm")
+        self.pixel_size_y.valueChanged.connect(self.on_pixel_size_changed)
+        pixel_layout.addWidget(QLabel("像元尺寸:"))
+        pixel_layout.addWidget(self.pixel_size_x)
+        pixel_layout.addWidget(QLabel("×"))
+        pixel_layout.addWidget(self.pixel_size_y)
+        param_layout.addLayout(pixel_layout)
+
+        resolution_layout = QHBoxLayout()
+        self.image_width = QSpinBox()
+        self.image_width.setRange(1, 16384)
+        self.image_width.setValue(self.camera.image_width)
+        self.image_width.valueChanged.connect(self.on_image_resolution_changed)
+        self.image_height = QSpinBox()
+        self.image_height.setRange(1, 16384)
+        self.image_height.setValue(self.camera.image_height)
+        self.image_height.valueChanged.connect(self.on_image_resolution_changed)
+        resolution_layout.addWidget(QLabel("图像分辨率:"))
+        resolution_layout.addWidget(self.image_width)
+        resolution_layout.addWidget(QLabel("×"))
+        resolution_layout.addWidget(self.image_height)
+        param_layout.addLayout(resolution_layout)
         
         param_group.setLayout(param_layout)
         layout.addWidget(param_group)
@@ -209,15 +233,22 @@ class CameraPanel(QWidget):
     def on_focal_changed(self, value):
         """焦距改变"""
         self.camera.set_focal_length(value)
-        self.fov_slider.blockSignals(True)
-        self.fov_slider.setValue(int(self.camera.fov))
-        self.fov_slider.blockSignals(False)
-        self.fov_label.setText(f"视场角: {self.camera.fov:.1f}°")
         self.camera_changed.emit()
-    
-    def on_distance_changed(self, value):
-        """距离改变"""
-        self.camera.distance = value
+
+    def on_pixel_size_changed(self, _value=None):
+        """像元尺寸改变"""
+        self.camera.set_pixel_size(
+            self.pixel_size_x.value(),
+            self.pixel_size_y.value(),
+        )
+        self.camera_changed.emit()
+
+    def on_image_resolution_changed(self, _value=None):
+        """图像分辨率改变"""
+        self.camera.set_image_resolution(
+            self.image_width.value(),
+            self.image_height.value(),
+        )
         self.camera_changed.emit()
     
     def reset_camera(self):
@@ -249,7 +280,10 @@ class CameraPanel(QWidget):
         self.target_z.blockSignals(True)
         self.fov_slider.blockSignals(True)
         self.focal_length.blockSignals(True)
-        self.distance.blockSignals(True)
+        self.pixel_size_x.blockSignals(True)
+        self.pixel_size_y.blockSignals(True)
+        self.image_width.blockSignals(True)
+        self.image_height.blockSignals(True)
         
         self.pos_x.setValue(position[0])
         self.pos_y.setValue(position[1])
@@ -259,7 +293,10 @@ class CameraPanel(QWidget):
         self.target_z.setValue(target[2])
         self.fov_slider.setValue(int(self.camera.fov))
         self.focal_length.setValue(self.camera.focal_length)
-        self.distance.setValue(self.camera.distance)
+        self.pixel_size_x.setValue(self.camera.pixel_size_x)
+        self.pixel_size_y.setValue(self.camera.pixel_size_y)
+        self.image_width.setValue(self.camera.image_width)
+        self.image_height.setValue(self.camera.image_height)
         
         self.pos_x.blockSignals(False)
         self.pos_y.blockSignals(False)
@@ -269,7 +306,10 @@ class CameraPanel(QWidget):
         self.target_z.blockSignals(False)
         self.fov_slider.blockSignals(False)
         self.focal_length.blockSignals(False)
-        self.distance.blockSignals(False)
+        self.pixel_size_x.blockSignals(False)
+        self.pixel_size_y.blockSignals(False)
+        self.image_width.blockSignals(False)
+        self.image_height.blockSignals(False)
 
     def update_params(self, position_offset=None, target_offset=None):
         """更新相机参数显示（别名）"""
@@ -1480,7 +1520,12 @@ class SerialPanel(QWidget):
             max_points = None
 
         if self.format_combo.currentData() == "catalog":
-            visible_data = select_brightest_stars(raw_data, max_points)
+            visible_data = select_brightest_stars(
+                raw_data,
+                max_points,
+                magnitude_min=config.STAR_MAGNITUDE_MIN,
+                magnitude_max=config.STAR_MAGNITUDE_MAX,
+            )
             points, colors = convert_star_catalog_to_points(
                 visible_data,
                 radius=self.radius_spin.value(),

@@ -1,4 +1,7 @@
 """主窗口"""
+from datetime import datetime
+from pathlib import Path
+
 import numpy as np
 
 from PyQt5.QtWidgets import (
@@ -20,9 +23,6 @@ from utils.star_catalog_loader import (
     load_star_catalog,
     select_brightest_stars,
 )
-
-from pathlib import Path
-
 
 class ModelParametersDialog(QDialog):
     """模型参数输入对话框"""
@@ -307,7 +307,12 @@ class MainWindow(QMainWindow):
         try:
             raw_data = load_star_catalog(catalog_path)
             max_visible_points = 60000 if len(raw_data) > 100000 else None
-            visible_data = select_brightest_stars(raw_data, max_visible_points)
+            visible_data = select_brightest_stars(
+                raw_data,
+                max_visible_points,
+                magnitude_min=config.STAR_MAGNITUDE_MIN,
+                magnitude_max=config.STAR_MAGNITUDE_MAX,
+            )
             points, colors = convert_star_catalog_to_points(
                 visible_data,
                 radius=200.0,  # 进一步扩大星表半径，让星表更明显
@@ -320,13 +325,12 @@ class MainWindow(QMainWindow):
                 points, colors=colors, point_size=point_size, star_magnitudes=visible_data[:, 2]
             )
             self.scene.frame_all()
-            if max_visible_points is not None:
-                self._initial_status_message = (
-                    f"已加载星表: {catalog_path.name} "
-                    f"(显示最亮 {len(points)} / {len(raw_data)} 个点)"
-                )
-            else:
-                self._initial_status_message = f"已加载星表: {catalog_path.name} ({len(points)} 个点)"
+            self._initial_status_message = (
+                f"已加载星表: {catalog_path.name} "
+                f"(显示 {len(points)} / {len(raw_data)} 个点，星等 "
+                f"{config.STAR_MAGNITUDE_MIN:g} 至 "
+                f"{config.STAR_MAGNITUDE_MAX:+g})"
+            )
         except Exception as exc:
             cube = self.scene.create_model("立方体", "cube")
             cube.transform.set_position(0, 0, 0)
@@ -460,7 +464,12 @@ class MainWindow(QMainWindow):
 
         max_points = config.SERIAL_MAX_POINTS if config.SERIAL_MAX_POINTS > 0 else None
         try:
-            visible_data = select_brightest_stars(raw_data, max_points)
+            visible_data = select_brightest_stars(
+                raw_data,
+                max_points,
+                magnitude_min=config.STAR_MAGNITUDE_MIN,
+                magnitude_max=config.STAR_MAGNITUDE_MAX,
+            )
             points, colors = convert_star_catalog_to_points(
                 visible_data,
                 radius=config.SERIAL_STAR_RADIUS,
@@ -482,13 +491,12 @@ class MainWindow(QMainWindow):
             self.control_panel.update_panels()
             self.gl_widget.update()
 
-            if max_points is not None and len(raw_data) > len(points):
-                message = (
-                    f"已通过串口导入星表 "
-                    f"(显示最亮 {len(points)} / {len(raw_data)} 个点)"
-                )
-            else:
-                message = f"已通过串口导入星表 ({len(points)} 个点)"
+            message = (
+                f"已通过串口导入星表 "
+                f"(显示 {len(points)} / {len(raw_data)} 个点，星等 "
+                f"{config.STAR_MAGNITUDE_MIN:g} 至 "
+                f"{config.STAR_MAGNITUDE_MAX:+g})"
+            )
             self.statusBar().showMessage(message)
         except Exception as exc:
             self.statusBar().showMessage(f"串口星表解析失败: {exc}")
@@ -580,6 +588,14 @@ class MainWindow(QMainWindow):
         self.camera_view_button.setCheckable(True)
         self.camera_view_button.clicked.connect(lambda: self.set_view_mode("camera"))
         toolbar.addWidget(self.camera_view_button)
+
+        self.save_camera_frame_button = QPushButton("保存相机帧")
+        self.save_camera_frame_button.setToolTip(
+            "将当前相机视角画面保存到 picture 文件夹"
+        )
+        self.save_camera_frame_button.setEnabled(False)
+        self.save_camera_frame_button.clicked.connect(self.save_camera_frame)
+        toolbar.addWidget(self.save_camera_frame_button)
 
     def _capture_camera_state(self):
         camera = self.scene.camera
@@ -740,6 +756,7 @@ class MainWindow(QMainWindow):
 
         self.god_view_button.setChecked(mode == "god")
         self.camera_view_button.setChecked(mode == "camera")
+        self.save_camera_frame_button.setEnabled(mode == "camera")
         if self.view_mode == mode:
             return
 
@@ -771,6 +788,35 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("已切换到上帝视角")
 
         self.gl_widget.update()
+
+    def save_camera_frame(self):
+        """Save the current telemetry-camera frame to the local picture folder."""
+        if (
+            self.view_mode != "camera"
+            or not self.scene.telemetry_camera_view_active
+        ):
+            self.statusBar().showMessage("当前没有可保存的相机视角遥测画面")
+            return None
+
+        try:
+            output_dir = Path(config.PICTURE_PATH)
+            output_dir.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            output_path = output_dir / f"camera_{timestamp}.png"
+            camera = self.scene.camera
+            image = self.gl_widget.capture_frame(
+                camera.image_width,
+                camera.image_height,
+            )
+            if image.isNull():
+                raise RuntimeError("抓取到的图像为空")
+            if not image.save(str(output_path), "PNG"):
+                raise RuntimeError("PNG 保存失败")
+            self.statusBar().showMessage(f"相机帧已保存: {output_path}")
+            return output_path
+        except Exception as exc:
+            self.statusBar().showMessage(f"保存相机帧失败: {exc}")
+            return None
     
     def open_model(self):
         """打开模型"""

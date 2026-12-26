@@ -128,9 +128,26 @@ def convert_star_catalog_to_points(
     return xyz, colors
 
 
-def select_brightest_stars(data: np.ndarray, max_points: int | None = None) -> np.ndarray:
-    """Return the visible subset while keeping rows aligned with their magnitudes."""
+def select_brightest_stars(
+    data: np.ndarray,
+    max_points: int | None = None,
+    magnitude_min: float | None = None,
+    magnitude_max: float | None = None,
+) -> np.ndarray:
+    """Return the magnitude-limited subset, then apply an optional point cap."""
     rows = np.asarray(data, dtype=np.float32)
+    if len(rows) == 0:
+        return rows
+
+    if magnitude_min is not None or magnitude_max is not None:
+        magnitudes = rows[:, 2]
+        keep = np.ones(len(rows), dtype=bool)
+        if magnitude_min is not None:
+            keep &= magnitudes >= float(magnitude_min)
+        if magnitude_max is not None:
+            keep &= magnitudes <= float(magnitude_max)
+        rows = rows[keep]
+
     if max_points is None or len(rows) <= max_points:
         return rows
     order = np.argsort(rows[:, 2], kind="stable")

@@ -3,16 +3,20 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 from PIL import Image
+from PyQt5.QtGui import QImage
 from PyQt5.QtWidgets import QApplication
+import config
 from core.camera import Camera
 from core.scene import Scene
 from ui.control_panel import CameraPanel, RenderPanel
+from ui.main_window import MainWindow
 from utils.star_catalog_loader import convert_star_catalog_to_points
 
 
@@ -75,6 +79,46 @@ class CameraRenderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             camera.set_equatorial_direction(0, 91)
 
+    def test_camera_parameters_are_editable_and_independent(self):
+        camera = Camera()
+        self.assertAlmostEqual(camera.focal_length, 12.8)
+        self.assertAlmostEqual(camera.fov, 45.0)
+        self.assertAlmostEqual(camera.pixel_size_x, 4.5)
+        self.assertAlmostEqual(camera.pixel_size_y, 4.5)
+        self.assertEqual((camera.image_width, camera.image_height), (2048, 2048))
+
+        panel = CameraPanel(camera)
+        self.assertFalse(hasattr(panel, "distance"))
+
+        panel.focal_length.setValue(20.0)
+        self.assertAlmostEqual(camera.focal_length, 20.0)
+        self.assertAlmostEqual(camera.fov, 45.0)
+
+        panel.fov_slider.setValue(30)
+        self.assertAlmostEqual(camera.fov, 30.0)
+        self.assertAlmostEqual(camera.focal_length, 20.0)
+
+        panel.pixel_size_x.setValue(6.0)
+        panel.pixel_size_y.setValue(7.0)
+        panel.image_width.setValue(1024)
+        panel.image_height.setValue(768)
+        self.assertEqual(
+            (camera.pixel_size_x, camera.pixel_size_y),
+            (6.0, 7.0),
+        )
+        self.assertEqual(
+            (camera.image_width, camera.image_height),
+            (1024, 768),
+        )
+        self.assertAlmostEqual(camera.sensor_width, 6.144)
+        self.assertAlmostEqual(camera.sensor_height, 5.376)
+
+        panel.reset_camera()
+        self.assertAlmostEqual(camera.focal_length, 12.8)
+        self.assertAlmostEqual(camera.fov, 45.0)
+        self.assertEqual((camera.image_width, camera.image_height), (2048, 2048))
+        panel.close()
+
     def test_custom_resolution_and_single_frame_export(self):
         panel = RenderPanel(None, Scene())
         with tempfile.TemporaryDirectory() as output:
@@ -103,6 +147,47 @@ class CameraRenderTests(unittest.TestCase):
             panel.start_render()
             start.assert_not_called()
         panel.close()
+
+    def test_camera_snapshot_saves_at_the_configured_resolution(self):
+        class GrabWidget:
+            def __init__(self):
+                self.requested_size = None
+
+            def capture_frame(self, width, height):
+                self.requested_size = (width, height)
+                image = QImage(width, height, QImage.Format_RGBA8888)
+                image.fill(0xFF336699)
+                return image
+
+        class StatusBar:
+            def __init__(self):
+                self.messages = []
+
+            def showMessage(self, message):
+                self.messages.append(message)
+
+        status_bar = StatusBar()
+        grab_widget = GrabWidget()
+        fake_window = SimpleNamespace(
+            view_mode="camera",
+            scene=SimpleNamespace(
+                telemetry_camera_view_active=True,
+                camera=SimpleNamespace(image_width=12, image_height=8),
+            ),
+            gl_widget=grab_widget,
+            statusBar=lambda: status_bar,
+        )
+
+        with tempfile.TemporaryDirectory() as output:
+            with patch.object(config, "PICTURE_PATH", output):
+                saved_path = MainWindow.save_camera_frame(fake_window)
+
+            self.assertIsNotNone(saved_path)
+            self.assertTrue(saved_path.exists())
+            self.assertEqual(grab_widget.requested_size, (12, 8))
+            with Image.open(saved_path) as image:
+                self.assertEqual(image.size, (12, 8))
+            self.assertIn("相机帧已保存", status_bar.messages[-1])
 
 
 if __name__ == "__main__":

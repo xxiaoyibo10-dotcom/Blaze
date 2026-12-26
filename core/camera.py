@@ -1,6 +1,7 @@
 """相机模块"""
 import numpy as np
 import math
+import config
 from utils.math_utils import Transform, normalize_vector, look_at_matrix
 
 
@@ -22,12 +23,16 @@ class Camera:
         self.up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
         
         # 相机参数
-        self.fov = 45.0                    # 视场角（度）
+        self.fov = config.DEFAULT_CAMERA_FOV
         self.near = 0.1                    # 近裁剪面
         self.far = 1000.0                  # 远裁剪面
         self.aspect_ratio = 1.0            # 宽高比
-        self.focal_length = 50.0           # 焦距（毫米）
-        self.sensor_width = 36.0           # 传感器宽度（毫米）
+        self.focal_length = config.DEFAULT_CAMERA_FOCAL_LENGTH
+        self.pixel_size_x, self.pixel_size_y = config.DEFAULT_CAMERA_PIXEL_SIZE
+        self.image_width, self.image_height = config.DEFAULT_CAMERA_RESOLUTION
+        self.sensor_width = 0.0
+        self.sensor_height = 0.0
+        self._update_sensor_size()
         
         # 交互状态
         self.distance = np.linalg.norm(self.transform.position - self.target)
@@ -52,22 +57,27 @@ class Camera:
     def set_focal_length(self, mm):
         """设置焦距（毫米）"""
         self.focal_length = mm
-        self._update_fov_from_focal_length()
-    
-    def _update_fov_from_focal_length(self):
-        """根据焦距更新视场角"""
-        if self.sensor_width > 0:
-            self.fov = 2 * math.degrees(math.atan(self.sensor_width / (2 * self.focal_length)))
     
     def set_fov(self, fov):
-        """设置视场角（度）"""
+        """独立设置视场角（度）"""
         self.fov = max(1.0, min(179.0, fov))
-        self._update_focal_length_from_fov()
-    
-    def _update_focal_length_from_fov(self):
-        """根据视场角更新焦距"""
-        if self.fov > 0:
-            self.focal_length = self.sensor_width / (2 * math.tan(math.radians(self.fov / 2)))
+
+    def set_pixel_size(self, pixel_size_x_um, pixel_size_y_um):
+        """设置像元尺寸（微米）并更新物理传感器尺寸。"""
+        self.pixel_size_x = max(0.001, float(pixel_size_x_um))
+        self.pixel_size_y = max(0.001, float(pixel_size_y_um))
+        self._update_sensor_size()
+
+    def set_image_resolution(self, width, height):
+        """设置相机图像分辨率（像素）并更新物理传感器尺寸。"""
+        self.image_width = max(1, int(width))
+        self.image_height = max(1, int(height))
+        self._update_sensor_size()
+
+    def _update_sensor_size(self):
+        """像元尺寸乘以分辨率，换算为毫米。"""
+        self.sensor_width = self.image_width * self.pixel_size_x / 1000.0
+        self.sensor_height = self.image_height * self.pixel_size_y / 1000.0
     
     def set_target(self, x, y, z):
         """设置观察目标"""
@@ -193,4 +203,9 @@ class Camera:
         self.up = np.array([0.0, 1.0, 0.0], dtype=np.float32)
         self.rotation_x = 0.0
         self.rotation_y = 0.0
+        self.fov = config.DEFAULT_CAMERA_FOV
+        self.focal_length = config.DEFAULT_CAMERA_FOCAL_LENGTH
+        self.pixel_size_x, self.pixel_size_y = config.DEFAULT_CAMERA_PIXEL_SIZE
+        self.image_width, self.image_height = config.DEFAULT_CAMERA_RESOLUTION
+        self._update_sensor_size()
         self.update_distance()
